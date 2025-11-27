@@ -5,11 +5,13 @@ import MetricsGrid from "@/components/MetricsGrid";
 import PublicationTimeline from "@/components/PublicationTimeline";
 import ScoreBreakdown from "@/components/ScoreBreakdown";
 import EvidenceList from "@/components/EvidenceList";
+import CitationAnalysis from "@/components/CitationAnalysis";
 import { ResearcherData } from "@/types/researcher";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { FileDown, Share2 } from "lucide-react";
+import { FileDown } from "lucide-react";
+import { generatePDFReport } from "@/lib/pdfExport";
 
 const Index = () => {
   const [isLoading, setIsLoading] = useState(false);
@@ -35,15 +37,13 @@ const Index = () => {
   };
 
   const handleExport = () => {
-    toast.info("PDF export will be available soon!");
-  };
-
-  const handleShare = async () => {
+    if (!researcherData) return;
     try {
-      await navigator.clipboard.writeText(window.location.href);
-      toast.success("Link copied to clipboard!");
+      generatePDFReport(researcherData);
+      toast.success("PDF report generated successfully!");
     } catch (error) {
-      toast.error("Failed to copy link");
+      console.error("PDF generation error:", error);
+      toast.error("Failed to generate PDF report");
     }
   };
 
@@ -70,16 +70,10 @@ const Index = () => {
               <Button variant="outline" onClick={() => setResearcherData(null)}>
                 New Analysis
               </Button>
-              <div className="flex gap-2">
-                <Button variant="outline" onClick={handleExport}>
-                  <FileDown className="mr-2 h-4 w-4" />
-                  Export PDF
-                </Button>
-                <Button variant="outline" onClick={handleShare}>
-                  <Share2 className="mr-2 h-4 w-4" />
-                  Share
-                </Button>
-              </div>
+              <Button variant="default" onClick={handleExport}>
+                <FileDown className="mr-2 h-4 w-4" />
+                Export PDF
+              </Button>
             </div>
 
             <ScoreCard
@@ -99,6 +93,12 @@ const Index = () => {
               <PublicationTimeline data={researcherData.publicationTimeline} />
               <ScoreBreakdown criteria={researcherData.criteria} />
             </div>
+
+            <CitationAnalysis
+              distribution={researcherData.citationDistribution}
+              highestCited={researcherData.highestCitedPaper}
+              lowestCited={researcherData.lowestCitedPaper}
+            />
 
             <EvidenceList evidence={researcherData.evidence} />
           </>

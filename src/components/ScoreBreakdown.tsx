@@ -8,6 +8,8 @@ interface ScoreBreakdownProps {
     score: number;
     status: "good" | "warning" | "danger";
     evidence: string;
+    weight: number;
+    available: boolean;
   }>;
 }
 
@@ -47,13 +49,23 @@ export default function ScoreBreakdown({ criteria }: ScoreBreakdownProps) {
         {criteria.map((criterion) => (
           <div key={criterion.name} className="space-y-2">
             <div className="flex items-center justify-between">
-              <h4 className="text-sm font-medium">{criterion.name}</h4>
+              <div className="flex items-center gap-2">
+                <h4 className="text-sm font-medium">{criterion.name}</h4>
+                <span className="text-xs text-muted-foreground">
+                  ({(criterion.weight * 100).toFixed(0)}% weight)
+                </span>
+              </div>
               <Badge variant="outline" className={getStatusBadge(criterion.status)}>
                 {criterion.score}/100
               </Badge>
             </div>
             <Progress value={criterion.score} className={getStatusColor(criterion.status)} />
             <p className="text-xs text-muted-foreground">{criterion.evidence}</p>
+            {!criterion.available && (
+              <p className="text-xs text-danger font-medium">
+                ⚠ Data unavailable - score degraded
+              </p>
+            )}
           </div>
         ))}
       </CardContent>
