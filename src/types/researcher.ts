@@ -1,3 +1,15 @@
+export interface Publication {
+  title: string;
+  year: number;
+  citations: number;
+  link?: string;
+}
+
+export interface CitationDistribution {
+  range: string;
+  count: number;
+}
+
 export interface ResearcherData {
   name: string;
   totalPublications: number;
@@ -12,6 +24,8 @@ export interface ResearcherData {
     score: number;
     status: "good" | "warning" | "danger";
     evidence: string;
+    weight: number;
+    available: boolean;
   }>;
   evidence: Array<{
     title: string;
@@ -19,4 +33,9 @@ export interface ResearcherData {
     description: string;
     link?: string;
   }>;
+  highestCitedPaper?: Publication;
+  lowestCitedPaper?: Publication;
+  citationDistribution: CitationDistribution[];
+  missingDataPenalty: number;
+  scoringExplanation: string;
 }
