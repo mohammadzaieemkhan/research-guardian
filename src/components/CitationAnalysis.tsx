@@ -1,18 +1,22 @@
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from "recharts";
-import { Publication, CitationDistribution } from "@/types/researcher";
+import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, LineChart, Line } from "recharts";
+import { Publication, CitationDistribution, CitationTrend } from "@/types/researcher";
 import { ExternalLink } from "lucide-react";
 
 interface CitationAnalysisProps {
   distribution: CitationDistribution[];
   highestCited?: Publication;
   lowestCited?: Publication;
+  highestCitedTrend?: CitationTrend[];
+  lowestCitedTrend?: CitationTrend[];
 }
 
 export default function CitationAnalysis({
   distribution,
   highestCited,
   lowestCited,
+  highestCitedTrend,
+  lowestCitedTrend,
 }: CitationAnalysisProps) {
   return (
     <div className="space-y-4">
@@ -50,14 +54,14 @@ export default function CitationAnalysis({
         </CardContent>
       </Card>
 
-      {(highestCited || lowestCited) && (
-        <div className="grid gap-4 md:grid-cols-2">
-          {highestCited && (
-            <Card>
-              <CardHeader>
-                <CardTitle className="text-success">Highest Cited Paper</CardTitle>
-              </CardHeader>
-              <CardContent className="space-y-2">
+      <div className="grid gap-4 md:grid-cols-2">
+        {highestCited && (
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-success">Highest Cited Paper</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div className="space-y-2">
                 <p className="font-medium line-clamp-2">{highestCited.title}</p>
                 <div className="flex items-center justify-between text-sm text-muted-foreground">
                   <span>Year: {highestCited.year}</span>
@@ -75,16 +79,52 @@ export default function CitationAnalysis({
                     View Paper <ExternalLink className="ml-1 h-3 w-3" />
                   </a>
                 )}
-              </CardContent>
-            </Card>
-          )}
+              </div>
+              
+              {highestCitedTrend && highestCitedTrend.length > 0 && (
+                <div>
+                  <h4 className="text-sm font-semibold mb-2">Citation Trend</h4>
+                  <ResponsiveContainer width="100%" height={150}>
+                    <LineChart data={highestCitedTrend}>
+                      <CartesianGrid strokeDasharray="3 3" className="stroke-muted" />
+                      <XAxis 
+                        dataKey="year" 
+                        className="text-xs"
+                        stroke="hsl(var(--foreground))"
+                      />
+                      <YAxis 
+                        className="text-xs"
+                        stroke="hsl(var(--foreground))"
+                      />
+                      <Tooltip 
+                        contentStyle={{
+                          backgroundColor: "hsl(var(--card))",
+                          border: "1px solid hsl(var(--border))",
+                          borderRadius: "var(--radius)",
+                        }}
+                      />
+                      <Line 
+                        type="monotone" 
+                        dataKey="citations" 
+                        stroke="hsl(var(--success))" 
+                        strokeWidth={2}
+                        dot={{ fill: "hsl(var(--success))" }}
+                      />
+                    </LineChart>
+                  </ResponsiveContainer>
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        )}
 
-          {lowestCited && (
-            <Card>
-              <CardHeader>
-                <CardTitle className="text-muted-foreground">Lowest Cited Paper</CardTitle>
-              </CardHeader>
-              <CardContent className="space-y-2">
+        {lowestCited && (
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-muted-foreground">Lowest Cited Paper</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div className="space-y-2">
                 <p className="font-medium line-clamp-2">{lowestCited.title}</p>
                 <div className="flex items-center justify-between text-sm text-muted-foreground">
                   <span>Year: {lowestCited.year}</span>
@@ -100,11 +140,45 @@ export default function CitationAnalysis({
                     View Paper <ExternalLink className="ml-1 h-3 w-3" />
                   </a>
                 )}
-              </CardContent>
-            </Card>
-          )}
-        </div>
-      )}
+              </div>
+              
+              {lowestCitedTrend && lowestCitedTrend.length > 0 && (
+                <div>
+                  <h4 className="text-sm font-semibold mb-2">Citation Trend</h4>
+                  <ResponsiveContainer width="100%" height={150}>
+                    <LineChart data={lowestCitedTrend}>
+                      <CartesianGrid strokeDasharray="3 3" className="stroke-muted" />
+                      <XAxis 
+                        dataKey="year" 
+                        className="text-xs"
+                        stroke="hsl(var(--foreground))"
+                      />
+                      <YAxis 
+                        className="text-xs"
+                        stroke="hsl(var(--foreground))"
+                      />
+                      <Tooltip 
+                        contentStyle={{
+                          backgroundColor: "hsl(var(--card))",
+                          border: "1px solid hsl(var(--border))",
+                          borderRadius: "var(--radius)",
+                        }}
+                      />
+                      <Line 
+                        type="monotone" 
+                        dataKey="citations" 
+                        stroke="hsl(var(--primary))" 
+                        strokeWidth={2}
+                        dot={{ fill: "hsl(var(--primary))" }}
+                      />
+                    </LineChart>
+                  </ResponsiveContainer>
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        )}
+      </div>
     </div>
   );
 }

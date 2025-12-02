@@ -3,11 +3,57 @@ export interface Publication {
   year: number;
   citations: number;
   link?: string;
+  journal?: string;
+  authors?: string[];
 }
 
 export interface CitationDistribution {
   range: string;
   count: number;
+}
+
+export interface CitationTrend {
+  year: string;
+  citations: number;
+}
+
+export interface CollaborationNode {
+  id: string;
+  name: string;
+  count: number;
+}
+
+export interface CollaborationLink {
+  source: string;
+  target: string;
+  strength: number;
+}
+
+export interface CollaborationNetwork {
+  nodes: CollaborationNode[];
+  links: CollaborationLink[];
+}
+
+export interface JournalMetrics {
+  name: string;
+  publicationCount: number;
+  tier: "Q1" | "Q2" | "Q3" | "Q4" | "Unknown";
+}
+
+export interface ResearchField {
+  field: string;
+  count: number;
+  percentage: number;
+}
+
+export interface RetractionData {
+  count: number;
+  papers: Array<{
+    title: string;
+    year: number;
+    reason?: string;
+    link?: string;
+  }>;
 }
 
 export interface ResearcherData {
@@ -16,6 +62,7 @@ export interface ResearcherData {
   totalCitations: number;
   hIndex: number;
   retractions: number;
+  retractionData: RetractionData;
   publicationTimeline: Array<{ year: string; count: number }>;
   overallScore: number;
   scoreCategory: "green" | "yellow" | "red";
@@ -36,6 +83,27 @@ export interface ResearcherData {
   highestCitedPaper?: Publication;
   lowestCitedPaper?: Publication;
   citationDistribution: CitationDistribution[];
+  highestCitedTrend?: CitationTrend[];
+  lowestCitedTrend?: CitationTrend[];
+  collaborationNetwork?: CollaborationNetwork;
+  journalQuality?: JournalMetrics[];
+  researchFields?: ResearchField[];
   missingDataPenalty: number;
   scoringExplanation: string;
+}
+
+export interface BatchAnalysisRequest {
+  researchers: Array<{
+    type: string;
+    value: string;
+  }>;
+}
+
+export interface BatchAnalysisResult {
+  researchers: ResearcherData[];
+  comparison: {
+    averageScore: number;
+    highestScore: ResearcherData;
+    lowestScore: ResearcherData;
+  };
 }
