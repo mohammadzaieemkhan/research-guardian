@@ -29,7 +29,7 @@ export const generatePDFReport = (data: ResearcherData) => {
   doc.setFillColor(33, 150, 243);
   doc.rect(0, 0, pageWidth, 40, 'F');
   doc.setTextColor(255, 255, 255);
-  addText('Research Integrity Report', margin, 20, true);
+  addText('Research Integrity Evaluation System Report', margin, 20, true);
   doc.setTextColor(0, 0, 0);
   yPos = 50;
 

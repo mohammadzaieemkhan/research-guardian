@@ -25,19 +25,18 @@ export default function ResearcherInput({ onSubmit, isLoading }: ResearcherInput
   return (
     <Card className="w-full max-w-2xl">
       <CardHeader>
-        <CardTitle className="text-2xl">Research Integrity Checker</CardTitle>
+        <CardTitle className="text-2xl">Research Integrity Evaluation System</CardTitle>
         <CardDescription>
           Analyze researcher profiles to assess publication integrity and identify potential risks
         </CardDescription>
       </CardHeader>
       <CardContent>
         <form onSubmit={handleSubmit}>
-          <Tabs value={inputType} onValueChange={setInputType} className="w-full">
-            <TabsList className="grid w-full grid-cols-3">
-              <TabsTrigger value="url">Scholar URL</TabsTrigger>
-              <TabsTrigger value="scholar_id">Scholar ID</TabsTrigger>
-              <TabsTrigger value="orcid">ORCID ID</TabsTrigger>
-            </TabsList>
+        <Tabs value={inputType} onValueChange={setInputType} className="w-full">
+          <TabsList className="grid w-full grid-cols-2">
+            <TabsTrigger value="url">Scholar URL</TabsTrigger>
+            <TabsTrigger value="scholar_id">Google Scholar ID</TabsTrigger>
+          </TabsList>
             <TabsContent value="url" className="space-y-4">
               <div className="space-y-2">
                 <Label htmlFor="url">Google Scholar URL</Label>
@@ -56,18 +55,6 @@ export default function ResearcherInput({ onSubmit, isLoading }: ResearcherInput
                 <Input
                   id="scholar_id"
                   placeholder="e.g., abc123DEF"
-                  value={inputValue}
-                  onChange={(e) => setInputValue(e.target.value)}
-                  disabled={isLoading}
-                />
-              </div>
-            </TabsContent>
-            <TabsContent value="orcid" className="space-y-4">
-              <div className="space-y-2">
-                <Label htmlFor="orcid">ORCID ID</Label>
-                <Input
-                  id="orcid"
-                  placeholder="e.g., 0000-0002-1825-0097"
                   value={inputValue}
                   onChange={(e) => setInputValue(e.target.value)}
                   disabled={isLoading}
