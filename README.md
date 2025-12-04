@@ -1,73 +1,95 @@
-# Welcome to your Lovable project
+# Research Integrity Evaluation System
 
-## Project info
+A comprehensive tool for analyzing researcher profiles to identify publication patterns, retractions, citation quality, collaboration networks, and research field expertise. This system provides a detailed integrity score and visual insights to help evaluate the reliability and impact of academic research.
 
-**URL**: https://lovable.dev/projects/9cbc75bd-1224-40e1-86d0-9e495332430e
+## Features
 
-## How can I edit this code?
+- **Researcher Analysis**: Analyze individual researchers using their Google Scholar ID or Profile URL.
+- **Batch Analysis**: Support for analyzing multiple researchers simultaneously.
+- **Integrity Scoring**: Automated scoring system (0-100) based on weighted criteria:
+  - Publication Number Anomalies
+  - Retraction History
+  - Citation Quality
+- **Interactive Visualizations**:
+  - Publication Timeline
+  - Collaboration Networks
+  - Research Field Distribution
+  - Citation Trends (Highest/Lowest cited papers)
+  - Journal Quality Analysis (Q1-Q4 tiers)
+- **Risk Detection**: Automatic detection of retractions and publication anomalies.
+- **PDF Reporting**: Export detailed analysis reports for offline review.
 
-There are several ways of editing your application.
+## Tech Stack
 
-**Use Lovable**
+This project is built with a modern web stack:
 
-Simply visit the [Lovable Project](https://lovable.dev/projects/9cbc75bd-1224-40e1-86d0-9e495332430e) and start prompting.
+- **Frontend**:
+  - [Vite](https://vitejs.dev/) - Build tool
+  - [React](https://react.dev/) - UI Library
+  - [TypeScript](https://www.typescriptlang.org/) - Type safety
+  - [shadcn-ui](https://ui.shadcn.com/) - UI Components
+  - [Tailwind CSS](https://tailwindcss.com/) - Styling
+  - [Recharts](https://recharts.org/) - Data Visualization
+  - [Lucide React](https://lucide.dev/) - Icons
 
-Changes made via Lovable will be committed automatically to this repo.
+- **Backend / Services**:
+  - [Supabase](https://supabase.com/) - Backend as a Service
+  - [Supabase Edge Functions](https://supabase.com/docs/guides/functions) - Serverless compute (Deno)
+  - [SERP API](https://serpapi.com/) - Google Scholar Data Source
 
-**Use your preferred IDE**
+## Setup & Installation
 
-If you want to work locally using your own IDE, you can clone this repo and push changes. Pushed changes will also be reflected in Lovable.
+### Prerequisites
 
-The only requirement is having Node.js & npm installed - [install with nvm](https://github.com/nvm-sh/nvm#installing-and-updating)
+- Node.js & npm installed - [install with nvm](https://github.com/nvm-sh/nvm#installing-and-updating)
+- Supabase CLI installed (for local function development)
 
-Follow these steps:
+### Installation
 
-```sh
-# Step 1: Clone the repository using the project's Git URL.
-git clone <YOUR_GIT_URL>
+1. **Clone the repository**
+   ```sh
+   git clone <YOUR_GIT_URL>
+   cd <YOUR_PROJECT_NAME>
+   ```
 
-# Step 2: Navigate to the project directory.
-cd <YOUR_PROJECT_NAME>
+2. **Install dependencies**
+   ```sh
+   npm install
+   ```
 
-# Step 3: Install the necessary dependencies.
-npm i
+3. **Environment Setup**
+   The application relies on Supabase Edge Functions which require the `SERP_API_KEY` environment variable.
+   
+   If running locally with Supabase:
+   ```sh
+   cp .env.example .env
+   # Add your SERP_API_KEY to .env
+   ```
 
-# Step 4: Start the development server with auto-reloading and an instant preview.
-npm run dev
-```
+4. **Start the development server**
+   ```sh
+   npm run dev
+   ```
 
-**Edit a file directly in GitHub**
+## Usage
 
-- Navigate to the desired file(s).
-- Click the "Edit" button (pencil icon) at the top right of the file view.
-- Make your changes and commit the changes.
+1. Open the application in your browser (usually `http://localhost:8080`).
+2. **Single Analysis**: Enter a Google Scholar ID or Profile URL in the input field and click "Analyze".
+3. **Batch Analysis**: Switch to the "Batch Analysis" tab to input multiple IDs/URLs.
+4. **Review Results**: Explore the generated dashboard containing scores, timelines, and network graphs.
+5. **Export**: Click the "Export PDF" button to save the report.
 
-**Use GitHub Codespaces**
+## Deployment
 
-- Navigate to the main page of your repository.
-- Click on the "Code" button (green button) near the top right.
-- Select the "Codespaces" tab.
-- Click on "New codespace" to launch a new Codespace environment.
-- Edit files directly within the Codespace and commit and push your changes once you're done.
+This project can be deployed to any static hosting service (Vercel, Netlify, etc.) combined with a Supabase backend.
 
-## What technologies are used for this project?
+1. Build the project:
+   ```sh
+   npm run build
+   ```
+2. Deploy the `dist` folder.
+3. Ensure your Supabase project is set up and the `analyze-researcher` function is deployed with the `SERP_API_KEY` secret set.
 
-This project is built with:
+## License
 
-- Vite
-- TypeScript
-- React
-- shadcn-ui
-- Tailwind CSS
-
-## How can I deploy this project?
-
-Simply open [Lovable](https://lovable.dev/projects/9cbc75bd-1224-40e1-86d0-9e495332430e) and click on Share -> Publish.
-
-## Can I connect a custom domain to my Lovable project?
-
-Yes, you can!
-
-To connect a domain, navigate to Project > Settings > Domains and click Connect Domain.
-
-Read more here: [Setting up a custom domain](https://docs.lovable.dev/features/custom-domain#custom-domain)
+[MIT](LICENSE)
