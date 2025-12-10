@@ -8,7 +8,6 @@ interface CitationAnalysisProps {
   highestCited?: Publication;
   lowestCited?: Publication;
   highestCitedTrend?: CitationTrend[];
-  lowestCitedTrend?: CitationTrend[];
 }
 
 export default function CitationAnalysis({
@@ -16,7 +15,6 @@ export default function CitationAnalysis({
   highestCited,
   lowestCited,
   highestCitedTrend,
-  lowestCitedTrend,
 }: CitationAnalysisProps) {
   return (
     <div className="space-y-4">
@@ -141,40 +139,6 @@ export default function CitationAnalysis({
                   </a>
                 )}
               </div>
-              
-              {lowestCitedTrend && lowestCitedTrend.length > 0 && (
-                <div>
-                  <h4 className="text-sm font-semibold mb-2">Citation Trend</h4>
-                  <ResponsiveContainer width="100%" height={150}>
-                    <LineChart data={lowestCitedTrend}>
-                      <CartesianGrid strokeDasharray="3 3" className="stroke-muted" />
-                      <XAxis 
-                        dataKey="year" 
-                        className="text-xs"
-                        stroke="hsl(var(--foreground))"
-                      />
-                      <YAxis 
-                        className="text-xs"
-                        stroke="hsl(var(--foreground))"
-                      />
-                      <Tooltip 
-                        contentStyle={{
-                          backgroundColor: "hsl(var(--card))",
-                          border: "1px solid hsl(var(--border))",
-                          borderRadius: "var(--radius)",
-                        }}
-                      />
-                      <Line 
-                        type="monotone" 
-                        dataKey="citations" 
-                        stroke="hsl(var(--primary))" 
-                        strokeWidth={2}
-                        dot={{ fill: "hsl(var(--primary))" }}
-                      />
-                    </LineChart>
-                  </ResponsiveContainer>
-                </div>
-              )}
             </CardContent>
           </Card>
         )}

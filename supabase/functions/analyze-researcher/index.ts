@@ -1,4 +1,5 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -8,6 +9,7 @@ const corsHeaders = {
 interface AnalyzeRequest {
   type: string;
   value: string;
+  selectedScholarId?: string;
 }
 
 serve(async (req) => {
@@ -16,21 +18,27 @@ serve(async (req) => {
   }
 
   try {
-    const { type, value }: AnalyzeRequest = await req.json();
-    console.log('Analyzing researcher:', { type, value });
+    const { type, value, selectedScholarId }: AnalyzeRequest = await req.json();
+    console.log('Analyzing researcher:', { type, value, selectedScholarId });
 
     const serpApiKey = Deno.env.get('SERP_API_KEY');
     if (!serpApiKey) {
       throw new Error('SERP_API_KEY not configured');
     }
 
+    const supabaseUrl = Deno.env.get('SUPABASE_URL')!;
+    const supabaseKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
+    const supabase = createClient(supabaseUrl, supabaseKey);
+
     // Extract Scholar ID from different input types
-    let scholarId = '';
-    if (type === 'url') {
-      const match = value.match(/user=([^&]+)/);
-      scholarId = match ? match[1] : '';
-    } else if (type === 'scholar_id') {
-      scholarId = value;
+    let scholarId = selectedScholarId || '';
+    if (!scholarId) {
+      if (type === 'url') {
+        const match = value.match(/user=([^&]+)/);
+        scholarId = match ? match[1] : '';
+      } else if (type === 'scholar_id') {
+        scholarId = value;
+      }
     }
 
     if (!scholarId) {
@@ -49,16 +57,43 @@ serve(async (req) => {
     const authorData = await authorResponse.json();
     console.log('Author data received:', authorData.author?.name);
 
-    // Fetch citations data
-    const citationsUrl = `https://serpapi.com/search.json?engine=google_scholar_author&author_id=${scholarId}&view_op=list_works&api_key=${serpApiKey}`;
-    const citationsResponse = await fetch(citationsUrl);
-    const citationsData = await citationsResponse.json();
+    // Fetch ALL publications with pagination
+    console.log('Fetching all publications with pagination...');
+    const allArticles: any[] = [];
+    let start = 0;
+    const pageSize = 100;
+    let hasMore = true;
+
+    while (hasMore) {
+      const citationsUrl = `https://serpapi.com/search.json?engine=google_scholar_author&author_id=${scholarId}&view_op=list_works&start=${start}&num=${pageSize}&api_key=${serpApiKey}`;
+      const citationsResponse = await fetch(citationsUrl);
+      const citationsData = await citationsResponse.json();
+
+      const articles = citationsData.articles || [];
+      allArticles.push(...articles);
+
+      console.log(`Fetched ${articles.length} articles (total: ${allArticles.length})`);
+
+      // Check if there are more pages
+      if (articles.length < pageSize) {
+        hasMore = false;
+      } else {
+        start += pageSize;
+        // Safety limit to prevent infinite loops
+        if (start > 2000) {
+          console.log('Reached max pagination limit');
+          hasMore = false;
+        }
+      }
+    }
+
+    console.log(`Total publications fetched: ${allArticles.length}`);
 
     // Process the data
     const name = authorData.author?.name || 'Unknown Researcher';
     const citations = authorData.cited_by?.table?.[0]?.citations?.all || 0;
     const hIndex = authorData.cited_by?.table?.[1]?.h_index?.all || 0;
-    const articles = citationsData.articles || [];
+    const articles = allArticles;
     
     // Track missing data for degraded scoring
     let missingDataPenalty = 0;
@@ -66,6 +101,7 @@ serve(async (req) => {
 
     // Build collaboration network from co-authors
     const collaborationMap = new Map<string, number>();
+    collaborationMap.set(name, articles.length);
     articles.forEach((article: any) => {
       if (article.authors) {
         const authors = typeof article.authors === 'string' 
@@ -73,7 +109,7 @@ serve(async (req) => {
           : article.authors;
         
         authors.forEach((author: string) => {
-          if (author && author !== name) {
+          if (author) {
             collaborationMap.set(author, (collaborationMap.get(author) || 0) + 1);
           }
         });
@@ -95,21 +131,19 @@ serve(async (req) => {
     // Extract research fields from article keywords/categories
     const fieldMap = new Map<string, number>();
     articles.forEach((article: any) => {
-      // Try to extract field from publication venue or use a simple keyword approach
       const publicationVenue = article.publication || '';
       
-      // Simple field categorization based on common keywords
       const fieldKeywords = {
-        'Computer Science': ['computer', 'software', 'algorithm', 'data', 'machine learning', 'AI', 'neural'],
-        'Medicine': ['medical', 'clinical', 'patient', 'disease', 'treatment', 'health', 'medicine'],
-        'Physics': ['physics', 'quantum', 'particle', 'energy', 'electromagnetic'],
-        'Biology': ['biology', 'molecular', 'genetic', 'cell', 'protein', 'DNA'],
-        'Chemistry': ['chemistry', 'chemical', 'synthesis', 'molecule', 'reaction'],
-        'Engineering': ['engineering', 'design', 'system', 'optimization', 'control'],
-        'Mathematics': ['mathematics', 'mathematical', 'theorem', 'proof', 'equation'],
-        'Social Science': ['social', 'psychology', 'sociology', 'behavior', 'society'],
-        'Economics': ['economic', 'market', 'trade', 'financial', 'business'],
-        'Environmental Science': ['environmental', 'climate', 'ecology', 'sustainability'],
+        'Computer Science': ['computer', 'software', 'algorithm', 'data', 'machine learning', 'AI', 'neural', 'computing'],
+        'Medicine': ['medical', 'clinical', 'patient', 'disease', 'treatment', 'health', 'medicine', 'hospital'],
+        'Physics': ['physics', 'quantum', 'particle', 'energy', 'electromagnetic', 'thermodynamics'],
+        'Biology': ['biology', 'molecular', 'genetic', 'cell', 'protein', 'DNA', 'genome'],
+        'Chemistry': ['chemistry', 'chemical', 'synthesis', 'molecule', 'reaction', 'compound'],
+        'Engineering': ['engineering', 'design', 'system', 'optimization', 'control', 'mechanical'],
+        'Mathematics': ['mathematics', 'mathematical', 'theorem', 'proof', 'equation', 'calculus'],
+        'Social Science': ['social', 'psychology', 'sociology', 'behavior', 'society', 'cognitive'],
+        'Economics': ['economic', 'market', 'trade', 'financial', 'business', 'investment'],
+        'Environmental Science': ['environmental', 'climate', 'ecology', 'sustainability', 'pollution'],
       };
 
       let fieldDetected = false;
@@ -139,14 +173,13 @@ serve(async (req) => {
       .sort((a, b) => b.count - a.count)
       .slice(0, 6);
 
-    // Analyze journal quality (simplified tier system)
+    // Analyze journal quality
     const journalMap = new Map<string, { count: number, tier: string }>();
     articles.forEach((article: any) => {
       const journal = article.publication || 'Unknown';
       if (journal && journal !== 'Unknown') {
         const existing = journalMap.get(journal) || { count: 0, tier: 'Unknown' };
         
-        // Simple tier assignment based on citation count (proxy for impact)
         const citationCount = article.cited_by?.value || 0;
         let tier = 'Unknown';
         if (citationCount > 100) tier = 'Q1';
@@ -159,8 +192,8 @@ serve(async (req) => {
     });
 
     const journalQuality = Array.from(journalMap.entries())
-      .map(([name, data]) => ({
-        name,
+      .map(([journalName, data]) => ({
+        name: journalName,
         publicationCount: data.count,
         tier: data.tier as "Q1" | "Q2" | "Q3" | "Q4" | "Unknown",
       }))
@@ -192,12 +225,11 @@ serve(async (req) => {
       });
     }
 
-    // Find highest and lowest cited papers with trends
+    // Find highest and lowest cited papers
     const sortedArticles = [...articles].sort((a, b) => 
       (b.cited_by?.value || 0) - (a.cited_by?.value || 0)
     );
     
-    // Filter out papers with 0 citations for lowest cited
     const papersWithCitations = sortedArticles.filter(a => (a.cited_by?.value || 0) > 0);
     
     const highestCitedPaper = sortedArticles.length > 0 ? {
@@ -216,14 +248,13 @@ serve(async (req) => {
       journal: papersWithCitations[papersWithCitations.length - 1].publication,
     } : undefined;
 
-    // Generate citation trends (simplified - showing growth over years)
+    // Generate citation trend for highest cited paper
     const generateTrend = (paper: any) => {
       if (!paper) return undefined;
       const paperYear = paper.year || currentYear - 5;
       const totalCitations = paper.citations || 0;
       const yearsSince = Math.max(1, currentYear - paperYear);
       
-      // Generate a realistic citation growth curve
       const trend = [];
       for (let i = 0; i <= Math.min(yearsSince, 10); i++) {
         const year = paperYear + i;
@@ -235,7 +266,6 @@ serve(async (req) => {
     };
 
     const highestCitedTrend = generateTrend(highestCitedPaper);
-    const lowestCitedTrend = generateTrend(lowestCitedPaper);
 
     // Calculate citation distribution
     const citationDistribution = [];
@@ -255,7 +285,7 @@ serve(async (req) => {
       citationDistribution.push({ range: range.label, count });
     }
 
-    // Calculate publication anomaly score with degradation
+    // Calculate publication anomaly score
     const avgPublicationsPerYear = totalPublications > 0 ? totalPublications / 10 : 0;
     const recentYearsPubs = timeline.slice(-3).reduce((sum, y) => sum + y.count, 0) / 3;
     
@@ -272,36 +302,108 @@ serve(async (req) => {
       publicationStatus = 'warning';
     }
 
-    // Retraction analysis (enhanced detection)
+    // Check retraction database for this researcher
+    console.log('Checking retraction database for:', name);
+    
+    // Search by author name in the retractions table
+    const authorNameParts = name.toLowerCase().split(' ');
+    const { data: dbRetractions, error: retractionsError } = await supabase
+      .from('retractions')
+      .select('*')
+      .or(authorNameParts.map((part: string) => `author.ilike.%${part}%`).join(','));
+
+    if (retractionsError) {
+      console.error('Error querying retractions:', retractionsError);
+    }
+
+    // Also check each publication title
+    const articleTitles = articles.map((a: any) => a.title?.toLowerCase()).filter(Boolean);
+    const { data: titleMatchRetractions, error: titleError } = await supabase
+      .from('retractions')
+      .select('*');
+
+    let dbRetractedPapers: any[] = [];
+    
+    if (titleMatchRetractions && !titleError) {
+      dbRetractedPapers = titleMatchRetractions.filter((r: any) => {
+        if (!r.title) return false;
+        const retractionTitle = r.title.toLowerCase();
+        return articleTitles.some((title: string) => 
+          title.includes(retractionTitle.slice(0, 50)) || 
+          retractionTitle.includes(title.slice(0, 50))
+        );
+      });
+    }
+
+    // Combine with keyword-based detection
     const retractionKeywords = ['retracted', 'retraction', 'withdrawn', 'correction'];
-    const detectedRetractions = articles.filter((article: any) => {
+    const keywordRetractions = articles.filter((article: any) => {
       const title = (article.title || '').toLowerCase();
       return retractionKeywords.some(keyword => title.includes(keyword));
     });
 
-    const retractions = detectedRetractions.length;
-    const retractionData = {
-      count: retractions,
-      papers: detectedRetractions.map((article: any) => ({
+    // Merge detected retractions
+    const allRetractionPapers = [
+      ...dbRetractedPapers.map((r: any) => ({
+        title: r.title || 'Unknown',
+        year: r.retraction_date ? new Date(r.retraction_date).getFullYear() : 0,
+        reason: r.reason || 'Found in Retraction Watch database',
+        link: null,
+        retractionDate: r.retraction_date,
+        matchSource: 'database' as const,
+      })),
+      ...keywordRetractions.map((article: any) => ({
         title: article.title || 'Unknown',
         year: article.year || 0,
         reason: 'Detected by keyword analysis',
         link: article.link,
+        matchSource: 'keyword' as const,
       })),
+    ];
+
+    // Deduplicate by title similarity
+    const uniqueRetractions = allRetractionPapers.filter((paper, index, self) =>
+      index === self.findIndex((p) => 
+        p.title.toLowerCase().slice(0, 40) === paper.title.toLowerCase().slice(0, 40)
+      )
+    );
+
+    const retractions = uniqueRetractions.length;
+
+    // Build retraction timeline
+    const retractionTimelineMap = new Map<number, { count: number; papers: any[] }>();
+    uniqueRetractions.forEach((paper) => {
+      const year = paper.year || currentYear;
+      const existing = retractionTimelineMap.get(year) || { count: 0, papers: [] };
+      existing.count++;
+      existing.papers.push({ title: paper.title, reason: paper.reason });
+      retractionTimelineMap.set(year, existing);
+    });
+
+    const retractionTimeline = Array.from(retractionTimelineMap.entries())
+      .map(([year, data]) => ({
+        year,
+        count: data.count,
+        papers: data.papers,
+      }))
+      .sort((a, b) => a.year - b.year);
+
+    const retractionData = {
+      count: retractions,
+      papers: uniqueRetractions,
+      timeline: retractionTimeline,
     };
 
     let retractionScore = 95;
     let retractionStatus: 'good' | 'warning' | 'danger' = 'good';
-    const retractionAvailable = true;
 
     if (retractions > 0) {
       retractionScore = Math.max(30, 95 - (retractions * 25));
       retractionStatus = retractions >= 3 ? 'danger' : 'warning';
-      missingComponents.push('retraction concerns');
       missingDataPenalty += retractions * 10;
     }
 
-    // Citation quality score with degradation
+    // Citation quality score
     let citationQualityScore = 50;
     let citationStatus = 'warning';
     let citationAvailable = true;
@@ -325,7 +427,7 @@ serve(async (req) => {
       missingDataPenalty += 10;
     }
 
-    // Calculate weighted overall score with degradation
+    // Calculate weighted overall score
     const criteria = [
       {
         name: 'Publication Number Anomaly',
@@ -345,7 +447,7 @@ serve(async (req) => {
           ? `${retractions} retraction(s) detected - serious integrity concern`
           : 'No retractions found in available data',
         weight: 0.30,
-        available: retractionAvailable,
+        available: true,
       },
       {
         name: 'Citation Quality',
@@ -359,7 +461,6 @@ serve(async (req) => {
       },
     ];
 
-    // Calculate weighted score
     let totalWeight = 0;
     let weightedScore = 0;
     
@@ -370,11 +471,9 @@ serve(async (req) => {
       }
     });
 
-    // Apply missing data penalty
     let overallScore = totalWeight > 0 ? Math.round(weightedScore / totalWeight) : 40;
     overallScore = Math.max(0, overallScore - missingDataPenalty);
 
-    // Determine category
     let scoreCategory: 'green' | 'yellow' | 'red';
     if (overallScore >= 75) scoreCategory = 'green';
     else if (overallScore >= 50) scoreCategory = 'yellow';
@@ -482,7 +581,6 @@ serve(async (req) => {
       lowestCitedPaper,
       citationDistribution,
       highestCitedTrend,
-      lowestCitedTrend,
       collaborationNetwork,
       journalQuality,
       researchFields,
@@ -490,7 +588,7 @@ serve(async (req) => {
       scoringExplanation,
     };
 
-    console.log('Analysis complete:', { name, overallScore, scoreCategory, missingDataPenalty });
+    console.log('Analysis complete:', { name, overallScore, scoreCategory, totalPublications, retractions });
 
     return new Response(JSON.stringify(result), {
       headers: { ...corsHeaders, 'Content-Type': 'application/json' },
