@@ -1,5 +1,6 @@
 import { useState } from "react";
 import ResearcherInput from "@/components/ResearcherInput";
+import ResearcherDisambiguation from "@/components/ResearcherDisambiguation";
 import ScoreCard from "@/components/ScoreCard";
 import MetricsGrid from "@/components/MetricsGrid";
 import PublicationTimeline from "@/components/PublicationTimeline";
@@ -10,39 +11,57 @@ import CollaborationNetwork from "@/components/CollaborationNetwork";
 import JournalQualityAnalysis from "@/components/JournalQualityAnalysis";
 import ResearchFieldsChart from "@/components/ResearchFieldsChart";
 import RetractionAlert from "@/components/RetractionAlert";
+import RetractionTimeline from "@/components/RetractionTimeline";
+import RetractionDatabaseUpload from "@/components/RetractionDatabaseUpload";
 import BatchAnalysisInput from "@/components/BatchAnalysisInput";
-import { ResearcherData } from "@/types/researcher";
+import { ResearcherData, ResearcherCandidate } from "@/types/researcher";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { FileDown, ArrowLeft } from "lucide-react";
+import { FileDown, ArrowLeft, Settings } from "lucide-react";
 import { generatePDFReport } from "@/lib/pdfExport";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 
 const Index = () => {
   const [isLoading, setIsLoading] = useState(false);
   const [isBatchLoading, setIsBatchLoading] = useState(false);
   const [researcherData, setResearcherData] = useState<ResearcherData | null>(null);
   const [batchResults, setBatchResults] = useState<ResearcherData[]>([]);
+  const [candidates, setCandidates] = useState<ResearcherCandidate[]>([]);
+  const [showSettings, setShowSettings] = useState(false);
 
-  const handleAnalyze = async (type: string, value: string) => {
+  const handleAnalyze = async (type: string, value: string, selectedScholarId?: string) => {
     setIsLoading(true);
+    setCandidates([]);
+    
     try {
       const { data, error } = await supabase.functions.invoke("analyze-researcher", {
-        body: { type, value },
+        body: { type, value, selectedScholarId },
       });
 
       if (error) throw error;
 
-      setResearcherData(data);
-      setBatchResults([]);
-      toast.success("Analysis complete!");
+      // Check if disambiguation is needed
+      if (data.candidates && Array.isArray(data.candidates) && data.candidates.length > 1) {
+        setCandidates(data.candidates);
+        toast.info("Multiple researchers found. Please select the correct one.");
+      } else {
+        setResearcherData(data);
+        setBatchResults([]);
+        toast.success("Analysis complete!");
+      }
     } catch (error) {
       console.error("Analysis error:", error);
       toast.error("Failed to analyze researcher. Please try again.");
     } finally {
       setIsLoading(false);
     }
+  };
+
+  const handleSelectCandidate = async (scholarId: string) => {
+    setCandidates([]);
+    await handleAnalyze("scholar_id", scholarId, scholarId);
   };
 
   const handleBatchAnalyze = async (researchers: Array<{ type: string; value: string }>) => {
@@ -59,7 +78,7 @@ const Index = () => {
             body: { type: researcher.type, value: researcher.value },
           });
 
-          if (!error && data) {
+          if (!error && data && !data.candidates) {
             results.push(data);
           }
         } catch (error) {
@@ -88,6 +107,10 @@ const Index = () => {
     }
   };
 
+  const handleRetractionDbUpload = () => {
+    toast.success("Retraction database updated. Future analyses will use this data.");
+  };
+
   return (
     <div className="min-h-screen bg-background">
       <div className="container py-8 space-y-8">
@@ -101,7 +124,34 @@ const Index = () => {
           </p>
         </div>
 
-        {!researcherData && batchResults.length === 0 ? (
+        {/* Settings Section */}
+        <Collapsible open={showSettings} onOpenChange={setShowSettings}>
+          <CollapsibleTrigger asChild>
+            <Button variant="outline" size="sm" className="w-full max-w-2xl mx-auto flex items-center gap-2">
+              <Settings className="h-4 w-4" />
+              {showSettings ? "Hide Settings" : "Show Settings (Retraction Database)"}
+            </Button>
+          </CollapsibleTrigger>
+          <CollapsibleContent className="mt-4 flex justify-center">
+            <div className="w-full max-w-2xl">
+              <RetractionDatabaseUpload onUploadComplete={handleRetractionDbUpload} />
+            </div>
+          </CollapsibleContent>
+        </Collapsible>
+
+        {/* Disambiguation UI */}
+        {candidates.length > 0 && (
+          <div className="flex justify-center">
+            <ResearcherDisambiguation
+              candidates={candidates}
+              onSelect={handleSelectCandidate}
+              onCancel={() => setCandidates([])}
+              isLoading={isLoading}
+            />
+          </div>
+        )}
+
+        {!researcherData && batchResults.length === 0 && candidates.length === 0 ? (
           <div className="flex justify-center">
             <Tabs defaultValue="single" className="w-full max-w-2xl">
               <TabsList className="grid w-full grid-cols-2">
@@ -159,7 +209,7 @@ const Index = () => {
               ))}
             </div>
           </>
-        ) : (
+        ) : researcherData && candidates.length === 0 ? (
           <>
             <div className="flex justify-between items-center">
               <Button variant="outline" onClick={() => setResearcherData(null)}>
@@ -187,6 +237,10 @@ const Index = () => {
 
             <RetractionAlert retractionData={researcherData.retractionData} />
 
+            {researcherData.retractionData.timeline && researcherData.retractionData.timeline.length > 0 && (
+              <RetractionTimeline timeline={researcherData.retractionData.timeline} />
+            )}
+
             <div className="grid gap-6 md:grid-cols-2">
               <PublicationTimeline data={researcherData.publicationTimeline} />
               <ScoreBreakdown criteria={researcherData.criteria} />
@@ -209,12 +263,11 @@ const Index = () => {
               highestCited={researcherData.highestCitedPaper}
               lowestCited={researcherData.lowestCitedPaper}
               highestCitedTrend={researcherData.highestCitedTrend}
-              lowestCitedTrend={researcherData.lowestCitedTrend}
             />
 
             <EvidenceList evidence={researcherData.evidence} />
           </>
-        )}
+        ) : null}
       </div>
     </div>
   );

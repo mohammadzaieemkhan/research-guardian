@@ -46,6 +46,15 @@ export interface ResearchField {
   percentage: number;
 }
 
+export interface RetractionTimelineItem {
+  year: number;
+  count: number;
+  papers: Array<{
+    title: string;
+    reason?: string;
+  }>;
+}
+
 export interface RetractionData {
   count: number;
   papers: Array<{
@@ -53,7 +62,20 @@ export interface RetractionData {
     year: number;
     reason?: string;
     link?: string;
+    retractionDate?: string;
+    matchSource?: "keyword" | "database";
   }>;
+  timeline?: RetractionTimelineItem[];
+}
+
+export interface ResearcherCandidate {
+  scholarId: string;
+  name: string;
+  affiliation?: string;
+  email?: string;
+  interests?: string[];
+  citedBy?: number;
+  thumbnailUrl?: string;
 }
 
 export interface ResearcherData {
@@ -84,7 +106,6 @@ export interface ResearcherData {
   lowestCitedPaper?: Publication;
   citationDistribution: CitationDistribution[];
   highestCitedTrend?: CitationTrend[];
-  lowestCitedTrend?: CitationTrend[];
   collaborationNetwork?: CollaborationNetwork;
   journalQuality?: JournalMetrics[];
   researchFields?: ResearchField[];

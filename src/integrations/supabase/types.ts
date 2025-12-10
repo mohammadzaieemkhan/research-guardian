@@ -14,7 +14,75 @@ export type Database = {
   }
   public: {
     Tables: {
-      [_ in never]: never
+      retractions: {
+        Row: {
+          author: string | null
+          author_search_terms: string[] | null
+          country: string | null
+          created_at: string
+          id: string
+          institution: string | null
+          journal: string | null
+          notes: string | null
+          original_paper_date: string | null
+          original_paper_doi: string | null
+          original_paper_pubmed_id: string | null
+          paywalled: boolean | null
+          publisher: string | null
+          reason: string | null
+          record_id: string | null
+          retraction_date: string | null
+          retraction_doi: string | null
+          retraction_pubmed_id: string | null
+          subject: string | null
+          title: string | null
+        }
+        Insert: {
+          author?: string | null
+          author_search_terms?: string[] | null
+          country?: string | null
+          created_at?: string
+          id?: string
+          institution?: string | null
+          journal?: string | null
+          notes?: string | null
+          original_paper_date?: string | null
+          original_paper_doi?: string | null
+          original_paper_pubmed_id?: string | null
+          paywalled?: boolean | null
+          publisher?: string | null
+          reason?: string | null
+          record_id?: string | null
+          retraction_date?: string | null
+          retraction_doi?: string | null
+          retraction_pubmed_id?: string | null
+          subject?: string | null
+          title?: string | null
+        }
+        Update: {
+          author?: string | null
+          author_search_terms?: string[] | null
+          country?: string | null
+          created_at?: string
+          id?: string
+          institution?: string | null
+          journal?: string | null
+          notes?: string | null
+          original_paper_date?: string | null
+          original_paper_doi?: string | null
+          original_paper_pubmed_id?: string | null
+          paywalled?: boolean | null
+          publisher?: string | null
+          reason?: string | null
+          record_id?: string | null
+          retraction_date?: string | null
+          retraction_doi?: string | null
+          retraction_pubmed_id?: string | null
+          subject?: string | null
+          title?: string | null
+        }
+        Relationships: []
+      }
     }
     Views: {
       [_ in never]: never
