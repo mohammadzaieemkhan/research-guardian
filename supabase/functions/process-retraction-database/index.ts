@@ -80,6 +80,7 @@ serve(async (req) => {
           paywalled: row['Paywalled'] === 'Yes' || row['Paywalled'] === 'true',
           notes: row['Notes'] || row['NOTES'] || null,
           author_search_terms: searchTerms.length > 0 ? searchTerms : null,
+          google_scholar_id: row['Google Scholar ID'] || row['Scholar ID'] || row['GOOGLE_SCHOLAR_ID'] || null,
         };
       });
 

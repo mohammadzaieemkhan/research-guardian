@@ -20,6 +20,7 @@ export type Database = {
           author_search_terms: string[] | null
           country: string | null
           created_at: string
+          google_scholar_id: string | null
           id: string
           institution: string | null
           journal: string | null
@@ -42,6 +43,7 @@ export type Database = {
           author_search_terms?: string[] | null
           country?: string | null
           created_at?: string
+          google_scholar_id?: string | null
           id?: string
           institution?: string | null
           journal?: string | null
@@ -64,6 +66,7 @@ export type Database = {
           author_search_terms?: string[] | null
           country?: string | null
           created_at?: string
+          google_scholar_id?: string | null
           id?: string
           institution?: string | null
           journal?: string | null

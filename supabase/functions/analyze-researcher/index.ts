@@ -303,7 +303,21 @@ serve(async (req) => {
     }
 
     // Check retraction database for this researcher
-    console.log('Checking retraction database for:', name);
+    console.log('Checking retraction database for:', name, 'Scholar ID:', scholarId);
+    
+    // First, check by Google Scholar ID (most accurate)
+    let scholarIdRetractions: any[] = [];
+    if (scholarId) {
+      const { data: scholarIdMatches, error: scholarIdError } = await supabase
+        .from('retractions')
+        .select('*')
+        .eq('google_scholar_id', scholarId);
+      
+      if (!scholarIdError && scholarIdMatches) {
+        scholarIdRetractions = scholarIdMatches;
+        console.log(`Found ${scholarIdRetractions.length} retractions by Scholar ID`);
+      }
+    }
     
     // Search by author name in the retractions table
     const authorNameParts = name.toLowerCase().split(' ');
@@ -324,15 +338,21 @@ serve(async (req) => {
 
     let dbRetractedPapers: any[] = [];
     
+    // Combine Scholar ID matches first (highest priority)
+    dbRetractedPapers = [...scholarIdRetractions];
+    
     if (titleMatchRetractions && !titleError) {
-      dbRetractedPapers = titleMatchRetractions.filter((r: any) => {
+      const titleMatches = titleMatchRetractions.filter((r: any) => {
         if (!r.title) return false;
+        // Skip if already matched by Scholar ID
+        if (scholarIdRetractions.some(sr => sr.id === r.id)) return false;
         const retractionTitle = r.title.toLowerCase();
         return articleTitles.some((title: string) => 
           title.includes(retractionTitle.slice(0, 50)) || 
           retractionTitle.includes(title.slice(0, 50))
         );
       });
+      dbRetractedPapers.push(...titleMatches);
     }
 
     // Combine with keyword-based detection
