@@ -21,8 +21,8 @@ export default function RetractionDatabaseUpload({ onUploadComplete }: Retractio
     const file = event.target.files?.[0];
     if (!file) return;
 
-    if (!file.name.endsWith(".xlsx") && !file.name.endsWith(".xls")) {
-      toast.error("Please upload an Excel file (.xlsx or .xls)");
+    if (!file.name.endsWith(".csv")) {
+      toast.error("Please upload a CSV file (.csv)");
       return;
     }
 
@@ -32,7 +32,7 @@ export default function RetractionDatabaseUpload({ onUploadComplete }: Retractio
 
     try {
       // Upload file to storage
-      const fileName = `retraction-watch-${Date.now()}.xlsx`;
+      const fileName = `retraction-watch-${Date.now()}.csv`;
       const { error: uploadError } = await supabase.storage
         .from("retraction-watch")
         .upload(fileName, file);
@@ -79,11 +79,11 @@ export default function RetractionDatabaseUpload({ onUploadComplete }: Retractio
           <div className="border-2 border-dashed border-border rounded-lg p-8 text-center">
             <Upload className="h-12 w-12 mx-auto text-muted-foreground mb-4" />
             <p className="text-sm text-muted-foreground mb-4">
-              Upload the Retraction Watch Excel file (.xlsx)
+              Upload the Retraction Watch CSV file (.csv)
             </p>
             <Input
               type="file"
-              accept=".xlsx,.xls"
+              accept=".csv"
               onChange={handleFileUpload}
               disabled={isUploading}
               className="max-w-xs mx-auto"
