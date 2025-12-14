@@ -1,6 +1,5 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-import * as XLSX from "https://esm.sh/xlsx@0.18.5";
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -29,16 +28,13 @@ serve(async (req) => {
       throw new Error(`Failed to download file: ${downloadError.message}`);
     }
 
-    console.log('File downloaded, parsing Excel...');
+    console.log('File downloaded, parsing CSV...');
 
-    // Parse Excel file
-    const arrayBuffer = await fileData.arrayBuffer();
-    const workbook = XLSX.read(new Uint8Array(arrayBuffer), { type: 'array' });
-    const sheetName = workbook.SheetNames[0];
-    const worksheet = workbook.Sheets[sheetName];
-    const jsonData = XLSX.utils.sheet_to_json(worksheet);
-
-    console.log(`Parsed ${jsonData.length} rows from Excel`);
+    // Parse CSV file
+    const csvText = await fileData.text();
+    const rows = parseCSV(csvText);
+    
+    console.log(`Parsed ${rows.length} rows from CSV`);
 
     // Clear existing data
     const { error: deleteError } = await supabase
@@ -54,10 +50,10 @@ serve(async (req) => {
     const batchSize = 500;
     let recordCount = 0;
 
-    for (let i = 0; i < jsonData.length; i += batchSize) {
-      const batch = jsonData.slice(i, i + batchSize);
+    for (let i = 0; i < rows.length; i += batchSize) {
+      const batch = rows.slice(i, i + batchSize);
       
-      const records = batch.map((row: any) => {
+      const records = batch.map((row: Record<string, string>) => {
         // Extract author names for search
         const authorName = row['Author'] || row['author'] || row['AUTHORS'] || '';
         const searchTerms = authorName
@@ -81,7 +77,7 @@ serve(async (req) => {
           retraction_pubmed_id: row['Retraction PubMed ID'] || null,
           original_paper_pubmed_id: row['Original Paper PubMed ID'] || row['PubMed ID'] || null,
           reason: row['Reason'] || row['REASON'] || row['Reasons for Retraction'] || null,
-          paywalled: row['Paywalled'] === 'Yes' || row['Paywalled'] === true,
+          paywalled: row['Paywalled'] === 'Yes' || row['Paywalled'] === 'true',
           notes: row['Notes'] || row['NOTES'] || null,
           author_search_terms: searchTerms.length > 0 ? searchTerms : null,
         };
@@ -115,21 +111,64 @@ serve(async (req) => {
   }
 });
 
-function parseDate(dateValue: any): string | null {
+function parseCSV(csvText: string): Record<string, string>[] {
+  const lines = csvText.split('\n');
+  if (lines.length === 0) return [];
+
+  // Parse header row
+  const headers = parseCSVLine(lines[0]);
+  const rows: Record<string, string>[] = [];
+
+  for (let i = 1; i < lines.length; i++) {
+    const line = lines[i].trim();
+    if (!line) continue;
+
+    const values = parseCSVLine(line);
+    const row: Record<string, string> = {};
+
+    headers.forEach((header, index) => {
+      row[header.trim()] = values[index]?.trim() || '';
+    });
+
+    rows.push(row);
+  }
+
+  return rows;
+}
+
+function parseCSVLine(line: string): string[] {
+  const result: string[] = [];
+  let current = '';
+  let inQuotes = false;
+
+  for (let i = 0; i < line.length; i++) {
+    const char = line[i];
+    const nextChar = line[i + 1];
+
+    if (char === '"' && inQuotes && nextChar === '"') {
+      current += '"';
+      i++; // Skip next quote
+    } else if (char === '"') {
+      inQuotes = !inQuotes;
+    } else if (char === ',' && !inQuotes) {
+      result.push(current);
+      current = '';
+    } else {
+      current += char;
+    }
+  }
+
+  result.push(current);
+  return result;
+}
+
+function parseDate(dateValue: string | undefined): string | null {
   if (!dateValue) return null;
   
   try {
-    if (typeof dateValue === 'number') {
-      // Excel serial date
-      const date = new Date((dateValue - 25569) * 86400 * 1000);
+    const date = new Date(dateValue);
+    if (!isNaN(date.getTime())) {
       return date.toISOString().split('T')[0];
-    }
-    
-    if (typeof dateValue === 'string') {
-      const date = new Date(dateValue);
-      if (!isNaN(date.getTime())) {
-        return date.toISOString().split('T')[0];
-      }
     }
   } catch (e) {
     console.error('Date parse error:', e);

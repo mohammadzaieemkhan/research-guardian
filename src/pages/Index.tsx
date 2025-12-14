@@ -261,7 +261,6 @@ const Index = () => {
             <CitationAnalysis
               distribution={researcherData.citationDistribution}
               highestCited={researcherData.highestCitedPaper}
-              lowestCited={researcherData.lowestCitedPaper}
               highestCitedTrend={researcherData.highestCitedTrend}
             />
 
