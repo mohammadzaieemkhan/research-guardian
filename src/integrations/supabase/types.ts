@@ -16,11 +16,11 @@ export type Database = {
     Tables: {
       retractions: {
         Row: {
+          article_type: string | null
           author: string | null
           author_search_terms: string[] | null
           country: string | null
           created_at: string
-          google_scholar_id: string | null
           id: string
           institution: string | null
           journal: string | null
@@ -34,16 +34,18 @@ export type Database = {
           record_id: string | null
           retraction_date: string | null
           retraction_doi: string | null
+          retraction_nature: string | null
           retraction_pubmed_id: string | null
           subject: string | null
           title: string | null
+          urls: string | null
         }
         Insert: {
+          article_type?: string | null
           author?: string | null
           author_search_terms?: string[] | null
           country?: string | null
           created_at?: string
-          google_scholar_id?: string | null
           id?: string
           institution?: string | null
           journal?: string | null
@@ -57,16 +59,18 @@ export type Database = {
           record_id?: string | null
           retraction_date?: string | null
           retraction_doi?: string | null
+          retraction_nature?: string | null
           retraction_pubmed_id?: string | null
           subject?: string | null
           title?: string | null
+          urls?: string | null
         }
         Update: {
+          article_type?: string | null
           author?: string | null
           author_search_terms?: string[] | null
           country?: string | null
           created_at?: string
-          google_scholar_id?: string | null
           id?: string
           institution?: string | null
           journal?: string | null
@@ -80,9 +84,11 @@ export type Database = {
           record_id?: string | null
           retraction_date?: string | null
           retraction_doi?: string | null
+          retraction_nature?: string | null
           retraction_pubmed_id?: string | null
           subject?: string | null
           title?: string | null
+          urls?: string | null
         }
         Relationships: []
       }

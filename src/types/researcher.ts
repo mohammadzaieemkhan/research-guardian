@@ -64,8 +64,13 @@ export interface RetractionData {
     link?: string;
     retractionDate?: string;
     matchSource?: "keyword" | "database";
+    matchMethod?: string;
+    matchConfidence?: "high" | "medium" | "low";
+    needsReview?: boolean;
   }>;
   timeline?: RetractionTimelineItem[];
+  highConfidenceCount?: number;
+  needsReviewCount?: number;
 }
 
 export interface ResearcherCandidate {

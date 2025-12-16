@@ -3,5 +3,5 @@ project_id = "jovbwszjoomiajcaylgl"
 [functions.analyze-researcher]
 verify_jwt = false
 
-[functions.process-retraction-database]
+[functions.sync-retraction-database]
 verify_jwt = false
