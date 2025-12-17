@@ -114,28 +114,60 @@ export const generatePDFReport = (data: ResearcherData) => {
 
   checkNewPage();
 
+  // Retracted Papers Section
+  if (data.retractionData && data.retractionData.papers && data.retractionData.papers.length > 0) {
+    yPos += 5;
+    addText('Retracted Papers', margin, 14, true);
+    yPos += 2;
+    doc.line(margin, yPos, pageWidth - margin, yPos);
+    yPos += 8;
+
+    addText(`Total Retractions: ${data.retractionData.count}`, margin, 11, true);
+    if (data.retractionData.highConfidenceCount !== undefined) {
+      addText(`High Confidence Matches: ${data.retractionData.highConfidenceCount}`, margin + 5, 10);
+    }
+    if (data.retractionData.needsReviewCount !== undefined && data.retractionData.needsReviewCount > 0) {
+      addText(`Needs Manual Review: ${data.retractionData.needsReviewCount}`, margin + 5, 10);
+    }
+    yPos += 5;
+
+    data.retractionData.papers.forEach((paper, index) => {
+      checkNewPage();
+      
+      doc.setTextColor(244, 67, 54);
+      addText(`${index + 1}. ${paper.title}`, margin, 10, true);
+      doc.setTextColor(0, 0, 0);
+      
+      addText(`Year: ${paper.year || 'Unknown'}`, margin + 5, 9);
+      if (paper.reason) {
+        addText(`Reason: ${paper.reason}`, margin + 5, 9);
+      }
+      if (paper.matchConfidence) {
+        addText(`Match Confidence: ${paper.matchConfidence.toUpperCase()} (${paper.matchMethod || 'N/A'})`, margin + 5, 9);
+      }
+      if (paper.link) {
+        doc.setTextColor(33, 150, 243);
+        addText(`Link: ${paper.link}`, margin + 5, 9);
+        doc.setTextColor(0, 0, 0);
+      }
+      yPos += 3;
+    });
+  }
+
+  checkNewPage();
+
   // Citation Analysis
-  if (data.highestCitedPaper || data.lowestCitedPaper) {
+  if (data.highestCitedPaper) {
     yPos += 5;
     addText('Citation Analysis', margin, 14, true);
     yPos += 2;
     doc.line(margin, yPos, pageWidth - margin, yPos);
     yPos += 8;
 
-    if (data.highestCitedPaper) {
-      addText('Highest Cited Publication:', margin, 11, true);
-      addText(`Title: ${data.highestCitedPaper.title}`, margin + 5, 10);
-      addText(`Citations: ${data.highestCitedPaper.citations} | Year: ${data.highestCitedPaper.year}`, margin + 5, 10);
-      yPos += 3;
-    }
-
-    if (data.lowestCitedPaper) {
-      checkNewPage();
-      addText('Lowest Cited Publication:', margin, 11, true);
-      addText(`Title: ${data.lowestCitedPaper.title}`, margin + 5, 10);
-      addText(`Citations: ${data.lowestCitedPaper.citations} | Year: ${data.lowestCitedPaper.year}`, margin + 5, 10);
-      yPos += 3;
-    }
+    addText('Highest Cited Publication:', margin, 11, true);
+    addText(`Title: ${data.highestCitedPaper.title}`, margin + 5, 10);
+    addText(`Citations: ${data.highestCitedPaper.citations} | Year: ${data.highestCitedPaper.year}`, margin + 5, 10);
+    yPos += 3;
   }
 
   checkNewPage();
