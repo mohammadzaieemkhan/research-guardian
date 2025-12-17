@@ -10,6 +10,22 @@ interface AnalyzeRequest {
   type: string;
   value: string;
   selectedScholarId?: string;
+  selectedRetractionAuthor?: string;
+  skipRetractionCheck?: boolean;
+}
+
+interface RetractionWatchAuthor {
+  authorName: string;
+  institution?: string;
+  country?: string;
+  retractionCount: number;
+  matchConfidence: 'high' | 'medium' | 'low';
+  matchReason: string;
+  samplePapers: Array<{
+    title: string;
+    journal?: string;
+    year?: number;
+  }>;
 }
 
 // Publication rate thresholds (papers per year)
@@ -155,8 +171,8 @@ serve(async (req) => {
   }
 
   try {
-    const { type, value, selectedScholarId }: AnalyzeRequest = await req.json();
-    console.log('Analyzing researcher:', { type, value, selectedScholarId });
+    const { type, value, selectedScholarId, selectedRetractionAuthor, skipRetractionCheck }: AnalyzeRequest = await req.json();
+    console.log('Analyzing researcher:', { type, value, selectedScholarId, selectedRetractionAuthor, skipRetractionCheck });
 
     const serpApiKey = Deno.env.get('SERP_API_KEY');
     if (!serpApiKey) {
@@ -478,7 +494,7 @@ serve(async (req) => {
     }
 
     // ============================================
-    // MULTI-SIGNAL RETRACTION DETECTION
+    // MULTI-SIGNAL RETRACTION DETECTION WITH AUTHOR DISAMBIGUATION
     // ============================================
     console.log('Checking retraction database with multi-signal matching for:', name);
     
@@ -491,6 +507,128 @@ serve(async (req) => {
       console.error('Error querying retractions:', retractionsError);
     }
 
+    // Step 1: Find potential author matches in Retraction Watch
+    const potentialAuthorMatches = new Map<string, {
+      retractions: any[];
+      matchConfidence: 'high' | 'medium' | 'low';
+      matchReasons: Set<string>;
+      institution?: string;
+      country?: string;
+    }>();
+
+    if (allRetractions && allRetractions.length > 0 && !skipRetractionCheck) {
+      console.log(`Searching for author matches in ${allRetractions.length} retraction records`);
+      
+      for (const retraction of allRetractions) {
+        const retractionAuthor = retraction.author || '';
+        
+        // Check if this retraction's author matches the researcher
+        if (authorNameMatches(name, retractionAuthor)) {
+          const normalizedAuthorName = retractionAuthor.trim();
+          
+          // Determine match confidence based on additional signals
+          let confidence: 'high' | 'medium' | 'low' = 'low';
+          const reasons: string[] = [];
+          
+          // Check institution match
+          if (institutionMatches(affiliation, retraction.institution)) {
+            confidence = 'high';
+            reasons.push('Institution matches');
+          }
+          
+          // Check if any publication title matches
+          const titleMatches = articles.some((article: any) => {
+            if (article.title && retraction.title) {
+              return fuzzyTitleMatch(article.title, retraction.title) > 0.7;
+            }
+            return false;
+          });
+          
+          if (titleMatches) {
+            confidence = 'high';
+            reasons.push('Publication title matches');
+          }
+          
+          // Check journal match
+          const journalMatches = articles.some((article: any) => {
+            if (article.publication && retraction.journal) {
+              return article.publication.toLowerCase().includes(retraction.journal.toLowerCase().slice(0, 20)) ||
+                     retraction.journal.toLowerCase().includes(article.publication.toLowerCase().slice(0, 20));
+            }
+            return false;
+          });
+          
+          if (journalMatches && confidence !== 'high') {
+            confidence = 'medium';
+            reasons.push('Journal matches');
+          }
+          
+          if (reasons.length === 0) {
+            reasons.push('Author name matches');
+          }
+          
+          // Group by author name
+          const existing = potentialAuthorMatches.get(normalizedAuthorName);
+          if (existing) {
+            existing.retractions.push(retraction);
+            reasons.forEach(r => existing.matchReasons.add(r));
+            if (confidence === 'high') existing.matchConfidence = 'high';
+            else if (confidence === 'medium' && existing.matchConfidence === 'low') existing.matchConfidence = 'medium';
+          } else {
+            potentialAuthorMatches.set(normalizedAuthorName, {
+              retractions: [retraction],
+              matchConfidence: confidence,
+              matchReasons: new Set(reasons),
+              institution: retraction.institution,
+              country: retraction.country,
+            });
+          }
+        }
+      }
+    }
+
+    // Step 2: Check if we need disambiguation
+    const authorMatchList = Array.from(potentialAuthorMatches.entries());
+    const uniqueAuthors = authorMatchList.filter(([authorName, data]) => data.retractions.length > 0);
+    
+    // If multiple distinct authors found and no selection made yet, return candidates
+    if (uniqueAuthors.length > 1 && !selectedRetractionAuthor && !skipRetractionCheck) {
+      console.log(`Found ${uniqueAuthors.length} potential author matches, requesting disambiguation`);
+      
+      const retractionAuthorCandidates: RetractionWatchAuthor[] = uniqueAuthors.map(([authorName, data]) => ({
+        authorName,
+        institution: data.institution,
+        country: data.country,
+        retractionCount: data.retractions.length,
+        matchConfidence: data.matchConfidence,
+        matchReason: Array.from(data.matchReasons).join(', '),
+        samplePapers: data.retractions.slice(0, 5).map((r: any) => ({
+          title: r.title || 'Unknown title',
+          journal: r.journal,
+          year: r.retraction_date ? new Date(r.retraction_date).getFullYear() : undefined,
+        })),
+      }));
+      
+      // Sort by confidence and retraction count
+      retractionAuthorCandidates.sort((a, b) => {
+        const confOrder = { high: 0, medium: 1, low: 2 };
+        if (confOrder[a.matchConfidence] !== confOrder[b.matchConfidence]) {
+          return confOrder[a.matchConfidence] - confOrder[b.matchConfidence];
+        }
+        return b.retractionCount - a.retractionCount;
+      });
+      
+      return new Response(
+        JSON.stringify({
+          retractionAuthorCandidates,
+          researcherName: name,
+          scholarId,
+        }),
+        { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+
+    // Step 3: Get retractions for selected/matched author
     const matchedRetractions: Array<{
       title: string;
       year: number;
@@ -503,46 +641,87 @@ serve(async (req) => {
       needsReview: boolean;
     }> = [];
 
-    // Check each publication against retraction database
-    if (allRetractions && allRetractions.length > 0) {
-      console.log(`Checking ${articles.length} publications against ${allRetractions.length} retraction records`);
+    // Filter retractions based on selected author or auto-match
+    let retractionsToProcess: any[] = [];
+    
+    if (selectedRetractionAuthor) {
+      // User selected a specific author
+      const selectedData = potentialAuthorMatches.get(selectedRetractionAuthor);
+      if (selectedData) {
+        retractionsToProcess = selectedData.retractions;
+        console.log(`Using ${retractionsToProcess.length} retractions for selected author: ${selectedRetractionAuthor}`);
+      }
+    } else if (uniqueAuthors.length === 1) {
+      // Only one author match - use automatically
+      retractionsToProcess = uniqueAuthors[0][1].retractions;
+      console.log(`Auto-matched single author with ${retractionsToProcess.length} retractions`);
+    } else if (uniqueAuthors.length > 0) {
+      // Use highest confidence match
+      const highConfidenceMatch = uniqueAuthors.find(([_, data]) => data.matchConfidence === 'high');
+      if (highConfidenceMatch) {
+        retractionsToProcess = highConfidenceMatch[1].retractions;
+        console.log(`Auto-matched high confidence author with ${retractionsToProcess.length} retractions`);
+      }
+    }
+
+    // Process matched retractions
+    for (const retraction of retractionsToProcess) {
+      // Check if we already have this retraction (avoid duplicates)
+      const alreadyMatched = matchedRetractions.some(m => 
+        m.title.toLowerCase().slice(0, 40) === (retraction.title || '').toLowerCase().slice(0, 40)
+      );
       
-      for (const article of articles) {
-        for (const retraction of allRetractions) {
-          const match = matchRetraction(
-            {
-              title: article.title,
-              doi: article.doi,
-              journal: article.publication,
-            },
-            retraction,
-            name,
-            affiliation
+      if (!alreadyMatched) {
+        // Determine confidence based on title/DOI matching
+        let matchConfidence: 'high' | 'medium' | 'low' = 'low';
+        let matchMethod = 'author';
+        
+        // Check for DOI match
+        const doiMatch = articles.some((article: any) => 
+          article.doi && retraction.original_paper_doi && 
+          normalizeDOI(article.doi) === normalizeDOI(retraction.original_paper_doi)
+        );
+        
+        if (doiMatch) {
+          matchConfidence = 'high';
+          matchMethod = 'DOI';
+        } else {
+          // Check for title match
+          const titleMatch = articles.some((article: any) => 
+            article.title && retraction.title && 
+            fuzzyTitleMatch(article.title, retraction.title) > 0.85
           );
           
-          if (match.matched) {
-            // Check if we already have this retraction (avoid duplicates)
-            const alreadyMatched = matchedRetractions.some(m => 
-              m.title.toLowerCase().slice(0, 40) === (retraction.title || '').toLowerCase().slice(0, 40)
+          if (titleMatch) {
+            matchConfidence = 'high';
+            matchMethod = 'title';
+          } else {
+            // Check for partial title or journal match
+            const partialMatch = articles.some((article: any) => 
+              (article.title && retraction.title && fuzzyTitleMatch(article.title, retraction.title) > 0.5) ||
+              (article.publication && retraction.journal && 
+               article.publication.toLowerCase().includes(retraction.journal.toLowerCase().slice(0, 15)))
             );
             
-            if (!alreadyMatched) {
-              matchedRetractions.push({
-                title: retraction.title || article.title || 'Unknown',
-                year: retraction.retraction_date ? new Date(retraction.retraction_date).getFullYear() : (article.year || 0),
-                reason: retraction.reason || 'Found in Retraction Watch database',
-                link: retraction.urls || null,
-                retractionDate: retraction.retraction_date,
-                matchSource: 'database',
-                matchMethod: match.method,
-                matchConfidence: match.confidence,
-                needsReview: match.needsReview || false,
-              });
-              console.log(`Retraction match found: "${retraction.title?.slice(0, 50)}..." via ${match.method} (${match.confidence} confidence)`);
+            if (partialMatch) {
+              matchConfidence = 'medium';
+              matchMethod = 'author+context';
             }
-            break; // Move to next article after finding a match
           }
         }
+        
+        matchedRetractions.push({
+          title: retraction.title || 'Unknown',
+          year: retraction.retraction_date ? new Date(retraction.retraction_date).getFullYear() : 0,
+          reason: retraction.reason || 'Found in Retraction Watch database',
+          link: retraction.urls || null,
+          retractionDate: retraction.retraction_date,
+          matchSource: 'database',
+          matchMethod,
+          matchConfidence,
+          needsReview: matchConfidence === 'low',
+        });
+        console.log(`Retraction added: "${retraction.title?.slice(0, 50)}..." (${matchConfidence} confidence)`);
       }
     }
 
