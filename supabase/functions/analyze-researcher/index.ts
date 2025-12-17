@@ -640,18 +640,9 @@ serve(async (req) => {
       missingDataPenalty += 10;
     }
 
-    // Calculate weighted overall score
+    // Calculate weighted overall score with fixed weights:
+    // Retraction: 40%, Publication behavior: 30%, Citation quality: 30%
     const criteria = [
-      {
-        name: 'Publication Number Anomaly',
-        score: publicationAnomalyScore,
-        status: publicationStatus,
-        evidence: publicationAvailable 
-          ? publicationAnomalyReason || `Average ${avgPublicationsPerYear.toFixed(1)} publications/year, recent rate: ${recentYearsPubs.toFixed(1)}/year`
-          : 'No publication data available - score significantly degraded',
-        weight: 0.35,
-        available: publicationAvailable,
-      },
       {
         name: 'Retraction History',
         score: retractionScore,
@@ -659,8 +650,18 @@ serve(async (req) => {
         evidence: retractions > 0 
           ? `${retractions} retraction(s) detected (${highConfidenceRetractions} high confidence)${needsReviewCount > 0 ? ` - ${needsReviewCount} need manual review` : ''}`
           : 'No retractions found in Retraction Watch database',
-        weight: 0.30,
+        weight: 0.40,
         available: true,
+      },
+      {
+        name: 'Publication Behavior',
+        score: publicationAnomalyScore,
+        status: publicationStatus,
+        evidence: publicationAvailable 
+          ? publicationAnomalyReason || `Average ${avgPublicationsPerYear.toFixed(1)} publications/year, recent rate: ${recentYearsPubs.toFixed(1)}/year`
+          : 'No publication data available - score significantly degraded',
+        weight: 0.30,
+        available: publicationAvailable,
       },
       {
         name: 'Citation Quality',
@@ -669,7 +670,7 @@ serve(async (req) => {
         evidence: citationAvailable
           ? `h-index: ${hIndex}, ${citations.toLocaleString()} total citations, ${citationsPerPaper.toFixed(1)} citations/paper - ${citationStatus === 'good' ? 'strong' : citationStatus === 'warning' ? 'moderate' : 'weak'} citation impact`
           : 'Insufficient citation data - score degraded',
-        weight: 0.35,
+        weight: 0.30,
         available: citationAvailable,
       },
     ];
