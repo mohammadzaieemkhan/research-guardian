@@ -83,6 +83,20 @@ export interface ResearcherCandidate {
   thumbnailUrl?: string;
 }
 
+export interface RetractionWatchAuthor {
+  authorName: string;
+  institution?: string;
+  country?: string;
+  retractionCount: number;
+  matchConfidence: 'high' | 'medium' | 'low';
+  matchReason: string;
+  samplePapers: Array<{
+    title: string;
+    journal?: string;
+    year?: number;
+  }>;
+}
+
 export interface ResearcherData {
   name: string;
   totalPublications: number;

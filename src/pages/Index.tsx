@@ -1,6 +1,7 @@
 import { useState } from "react";
 import ResearcherInput from "@/components/ResearcherInput";
 import ResearcherDisambiguation from "@/components/ResearcherDisambiguation";
+import RetractionWatchDisambiguation from "@/components/RetractionWatchDisambiguation";
 import ScoreCard from "@/components/ScoreCard";
 import MetricsGrid from "@/components/MetricsGrid";
 import PublicationTimeline from "@/components/PublicationTimeline";
@@ -13,7 +14,7 @@ import ResearchFieldsChart from "@/components/ResearchFieldsChart";
 import RetractionAlert from "@/components/RetractionAlert";
 import RetractionTimeline from "@/components/RetractionTimeline";
 import BatchAnalysisInput from "@/components/BatchAnalysisInput";
-import { ResearcherData, ResearcherCandidate } from "@/types/researcher";
+import { ResearcherData, ResearcherCandidate, RetractionWatchAuthor } from "@/types/researcher";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -27,25 +28,44 @@ const Index = () => {
   const [researcherData, setResearcherData] = useState<ResearcherData | null>(null);
   const [batchResults, setBatchResults] = useState<ResearcherData[]>([]);
   const [candidates, setCandidates] = useState<ResearcherCandidate[]>([]);
+  const [retractionCandidates, setRetractionCandidates] = useState<RetractionWatchAuthor[]>([]);
+  const [pendingScholarId, setPendingScholarId] = useState<string>('');
+  const [pendingResearcherName, setPendingResearcherName] = useState<string>('');
 
-  const handleAnalyze = async (type: string, value: string, selectedScholarId?: string) => {
+  const handleAnalyze = async (
+    type: string, 
+    value: string, 
+    selectedScholarId?: string,
+    selectedRetractionAuthor?: string,
+    skipRetractionCheck?: boolean
+  ) => {
     setIsLoading(true);
     setCandidates([]);
     
     try {
       const { data, error } = await supabase.functions.invoke("analyze-researcher", {
-        body: { type, value, selectedScholarId },
+        body: { type, value, selectedScholarId, selectedRetractionAuthor, skipRetractionCheck },
       });
 
       if (error) throw error;
 
-      // Check if disambiguation is needed
+      // Check if Scholar disambiguation is needed
       if (data.candidates && Array.isArray(data.candidates) && data.candidates.length > 1) {
         setCandidates(data.candidates);
         toast.info("Multiple researchers found. Please select the correct one.");
+      }
+      // Check if Retraction Watch disambiguation is needed
+      else if (data.retractionAuthorCandidates && Array.isArray(data.retractionAuthorCandidates)) {
+        setRetractionCandidates(data.retractionAuthorCandidates);
+        setPendingScholarId(data.scholarId || selectedScholarId || value);
+        setPendingResearcherName(data.researcherName || '');
+        toast.info("Multiple authors found in Retraction Watch. Please select the correct one.");
       } else {
         setResearcherData(data);
         setBatchResults([]);
+        setRetractionCandidates([]);
+        setPendingScholarId('');
+        setPendingResearcherName('');
         toast.success("Analysis complete!");
       }
     } catch (error) {
@@ -59,6 +79,16 @@ const Index = () => {
   const handleSelectCandidate = async (scholarId: string) => {
     setCandidates([]);
     await handleAnalyze("scholar_id", scholarId, scholarId);
+  };
+
+  const handleSelectRetractionAuthor = async (authorName: string) => {
+    setRetractionCandidates([]);
+    await handleAnalyze("scholar_id", pendingScholarId, pendingScholarId, authorName);
+  };
+
+  const handleSkipRetractionCheck = async () => {
+    setRetractionCandidates([]);
+    await handleAnalyze("scholar_id", pendingScholarId, pendingScholarId, undefined, true);
   };
 
   const handleBatchAnalyze = async (researchers: Array<{ type: string; value: string }>) => {
@@ -117,7 +147,7 @@ const Index = () => {
           </p>
         </div>
 
-        {/* Disambiguation UI */}
+        {/* Scholar Disambiguation UI */}
         {candidates.length > 0 && (
           <div className="flex justify-center">
             <ResearcherDisambiguation
@@ -129,7 +159,20 @@ const Index = () => {
           </div>
         )}
 
-        {!researcherData && batchResults.length === 0 && candidates.length === 0 ? (
+        {/* Retraction Watch Disambiguation UI */}
+        {retractionCandidates.length > 0 && (
+          <div className="flex justify-center">
+            <RetractionWatchDisambiguation
+              candidates={retractionCandidates}
+              researcherName={pendingResearcherName}
+              onSelect={handleSelectRetractionAuthor}
+              onSkip={handleSkipRetractionCheck}
+              isLoading={isLoading}
+            />
+          </div>
+        )}
+
+        {!researcherData && batchResults.length === 0 && candidates.length === 0 && retractionCandidates.length === 0 ? (
           <div className="flex justify-center">
             <Tabs defaultValue="single" className="w-full max-w-2xl">
               <TabsList className="grid w-full grid-cols-2">
@@ -187,7 +230,7 @@ const Index = () => {
               ))}
             </div>
           </>
-        ) : researcherData && candidates.length === 0 ? (
+        ) : researcherData && candidates.length === 0 && retractionCandidates.length === 0 ? (
           <>
             <div className="flex justify-between items-center">
               <Button variant="outline" onClick={() => setResearcherData(null)}>
