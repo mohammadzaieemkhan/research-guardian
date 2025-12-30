@@ -1,7 +1,8 @@
 import { useState } from "react";
 import ResearcherInput from "@/components/ResearcherInput";
 import ResearcherDisambiguation from "@/components/ResearcherDisambiguation";
-import RetractionWatchDisambiguation from "@/components/RetractionWatchDisambiguation";
+import RetractionMatchDisambiguation from "@/components/RetractionMatchDisambiguation";
+import DatabaseSyncButton from "@/components/DatabaseSyncButton";
 import ScoreCard from "@/components/ScoreCard";
 import MetricsGrid from "@/components/MetricsGrid";
 import PublicationTimeline from "@/components/PublicationTimeline";
@@ -14,13 +15,30 @@ import ResearchFieldsChart from "@/components/ResearchFieldsChart";
 import RetractionAlert from "@/components/RetractionAlert";
 import RetractionTimeline from "@/components/RetractionTimeline";
 import BatchAnalysisInput from "@/components/BatchAnalysisInput";
-import { ResearcherData, ResearcherCandidate, RetractionWatchAuthor } from "@/types/researcher";
+import { ResearcherData, ResearcherCandidate } from "@/types/researcher";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { FileDown, ArrowLeft } from "lucide-react";
+import { FileDown, ArrowLeft, RefreshCw } from "lucide-react";
 import { generatePDFReport } from "@/lib/pdfExport";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+
+interface RetractionMatch {
+  retraction: {
+    id: string;
+    title: string;
+    journal?: string;
+    author?: string;
+    institution?: string;
+    country?: string;
+    reason?: string;
+    retractionDate?: string;
+    urls?: string;
+  };
+  confidence: number;
+  matchReason: string;
+  matchMethod: string;
+}
 
 const Index = () => {
   const [isLoading, setIsLoading] = useState(false);
@@ -28,49 +46,60 @@ const Index = () => {
   const [researcherData, setResearcherData] = useState<ResearcherData | null>(null);
   const [batchResults, setBatchResults] = useState<ResearcherData[]>([]);
   const [candidates, setCandidates] = useState<ResearcherCandidate[]>([]);
-  const [retractionCandidates, setRetractionCandidates] = useState<RetractionWatchAuthor[]>([]);
+  const [retractionMatches, setRetractionMatches] = useState<RetractionMatch[]>([]);
   const [pendingScholarId, setPendingScholarId] = useState<string>('');
   const [pendingResearcherName, setPendingResearcherName] = useState<string>('');
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const handleAnalyze = async (
     type: string, 
     value: string, 
     selectedScholarId?: string,
-    selectedRetractionAuthor?: string,
+    confirmedRetractions?: string[],
     skipRetractionCheck?: boolean
   ) => {
     setIsLoading(true);
     setCandidates([]);
+    setErrorMessage(null);
     
     try {
       const { data, error } = await supabase.functions.invoke("analyze-researcher", {
-        body: { type, value, selectedScholarId, selectedRetractionAuthor, skipRetractionCheck },
+        body: { type, value, selectedScholarId, confirmedRetractions, skipRetractionCheck },
       });
 
       if (error) throw error;
+
+      // Check for error response
+      if (data?.error) {
+        setErrorMessage(data.message || 'Analysis failed');
+        toast.error(data.message || 'Analysis failed');
+        return;
+      }
 
       // Check if Scholar disambiguation is needed
       if (data.candidates && Array.isArray(data.candidates) && data.candidates.length > 1) {
         setCandidates(data.candidates);
         toast.info("Multiple researchers found. Please select the correct one.");
       }
-      // Check if Retraction Watch disambiguation is needed
-      else if (data.retractionAuthorCandidates && Array.isArray(data.retractionAuthorCandidates)) {
-        setRetractionCandidates(data.retractionAuthorCandidates);
+      // Check if Retraction disambiguation is needed
+      else if (data.needsDisambiguation && data.retractionMatches) {
+        setRetractionMatches(data.retractionMatches);
         setPendingScholarId(data.scholarId || selectedScholarId || value);
         setPendingResearcherName(data.researcherName || '');
-        toast.info("Multiple authors found in Retraction Watch. Please select the correct one.");
+        toast.info("Multiple possible retractions found. Please confirm which belong to this researcher.");
       } else {
         setResearcherData(data);
         setBatchResults([]);
-        setRetractionCandidates([]);
+        setRetractionMatches([]);
         setPendingScholarId('');
         setPendingResearcherName('');
         toast.success("Analysis complete!");
       }
     } catch (error) {
       console.error("Analysis error:", error);
-      toast.error("Failed to analyze researcher. Please try again.");
+      const message = error instanceof Error ? error.message : "Failed to analyze researcher";
+      setErrorMessage(message);
+      toast.error(message);
     } finally {
       setIsLoading(false);
     }
@@ -81,13 +110,18 @@ const Index = () => {
     await handleAnalyze("scholar_id", scholarId, scholarId);
   };
 
-  const handleSelectRetractionAuthor = async (authorName: string) => {
-    setRetractionCandidates([]);
-    await handleAnalyze("scholar_id", pendingScholarId, pendingScholarId, authorName);
+  const handleConfirmRetractions = async (selectedIds: string[]) => {
+    setRetractionMatches([]);
+    await handleAnalyze("scholar_id", pendingScholarId, pendingScholarId, selectedIds);
+  };
+
+  const handleNoneMatch = async () => {
+    setRetractionMatches([]);
+    await handleAnalyze("scholar_id", pendingScholarId, pendingScholarId, []);
   };
 
   const handleSkipRetractionCheck = async () => {
-    setRetractionCandidates([]);
+    setRetractionMatches([]);
     await handleAnalyze("scholar_id", pendingScholarId, pendingScholarId, undefined, true);
   };
 
@@ -102,10 +136,10 @@ const Index = () => {
       for (const researcher of researchers) {
         try {
           const { data, error } = await supabase.functions.invoke("analyze-researcher", {
-            body: { type: researcher.type, value: researcher.value },
+            body: { type: researcher.type, value: researcher.value, skipRetractionCheck: true },
           });
 
-          if (!error && data && !data.candidates) {
+          if (!error && data && !data.candidates && !data.error) {
             results.push(data);
           }
         } catch (error) {
@@ -127,11 +161,15 @@ const Index = () => {
     if (!data) return;
     try {
       generatePDFReport(data);
-      toast.success("PDF report generated successfully!");
+      toast.success("PDF report generated!");
     } catch (error) {
       console.error("PDF generation error:", error);
       toast.error("Failed to generate PDF report");
     }
+  };
+
+  const handleRetry = () => {
+    setErrorMessage(null);
   };
 
   return (
@@ -143,9 +181,20 @@ const Index = () => {
           </h1>
           <p className="text-muted-foreground text-center max-w-2xl">
             Comprehensive analysis of researcher profiles to identify publication patterns,
-            retractions, citation quality, collaboration networks, and research field expertise
+            retractions, citation quality, and collaboration networks
           </p>
         </div>
+
+        {/* Error State with Retry */}
+        {errorMessage && !researcherData && candidates.length === 0 && retractionMatches.length === 0 && (
+          <div className="flex flex-col items-center gap-4 p-6 bg-destructive/10 rounded-lg max-w-md mx-auto">
+            <p className="text-destructive text-center">{errorMessage}</p>
+            <Button onClick={handleRetry} variant="outline">
+              <RefreshCw className="mr-2 h-4 w-4" />
+              Try Again
+            </Button>
+          </div>
+        )}
 
         {/* Scholar Disambiguation UI */}
         {candidates.length > 0 && (
@@ -159,33 +208,40 @@ const Index = () => {
           </div>
         )}
 
-        {/* Retraction Watch Disambiguation UI */}
-        {retractionCandidates.length > 0 && (
+        {/* Retraction Match Disambiguation UI */}
+        {retractionMatches.length > 0 && (
           <div className="flex justify-center">
-            <RetractionWatchDisambiguation
-              candidates={retractionCandidates}
+            <RetractionMatchDisambiguation
+              matches={retractionMatches}
               researcherName={pendingResearcherName}
-              onSelect={handleSelectRetractionAuthor}
+              onConfirm={handleConfirmRetractions}
+              onNoneMatch={handleNoneMatch}
               onSkip={handleSkipRetractionCheck}
               isLoading={isLoading}
             />
           </div>
         )}
 
-        {!researcherData && batchResults.length === 0 && candidates.length === 0 && retractionCandidates.length === 0 ? (
-          <div className="flex justify-center">
-            <Tabs defaultValue="single" className="w-full max-w-2xl">
-              <TabsList className="grid w-full grid-cols-2">
-                <TabsTrigger value="single">Single Analysis</TabsTrigger>
-                <TabsTrigger value="batch">Batch Analysis</TabsTrigger>
-              </TabsList>
-              <TabsContent value="single">
-                <ResearcherInput onSubmit={handleAnalyze} isLoading={isLoading} />
-              </TabsContent>
-              <TabsContent value="batch">
-                <BatchAnalysisInput onSubmit={handleBatchAnalyze} isLoading={isBatchLoading} />
-              </TabsContent>
-            </Tabs>
+        {!researcherData && batchResults.length === 0 && candidates.length === 0 && retractionMatches.length === 0 && !errorMessage ? (
+          <div className="space-y-6">
+            <div className="flex justify-center">
+              <Tabs defaultValue="single" className="w-full max-w-2xl">
+                <TabsList className="grid w-full grid-cols-2">
+                  <TabsTrigger value="single">Single Analysis</TabsTrigger>
+                  <TabsTrigger value="batch">Batch Analysis</TabsTrigger>
+                </TabsList>
+                <TabsContent value="single">
+                  <ResearcherInput onSubmit={handleAnalyze} isLoading={isLoading} />
+                </TabsContent>
+                <TabsContent value="batch">
+                  <BatchAnalysisInput onSubmit={handleBatchAnalyze} isLoading={isBatchLoading} />
+                </TabsContent>
+              </Tabs>
+            </div>
+            
+            <div className="flex justify-center">
+              <DatabaseSyncButton />
+            </div>
           </div>
         ) : batchResults.length > 0 ? (
           <>
@@ -230,7 +286,7 @@ const Index = () => {
               ))}
             </div>
           </>
-        ) : researcherData && candidates.length === 0 && retractionCandidates.length === 0 ? (
+        ) : researcherData && candidates.length === 0 && retractionMatches.length === 0 ? (
           <>
             <div className="flex justify-between items-center">
               <Button variant="outline" onClick={() => setResearcherData(null)}>
