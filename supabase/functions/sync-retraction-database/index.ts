@@ -26,15 +26,29 @@ async function performSync(runId: string) {
   try {
     console.log(`[${runId}] Starting background sync...`);
     
-    // Clear existing data
-    console.log(`[${runId}] Clearing existing retraction data...`);
-    const { error: deleteError } = await supabase
-      .from('retractions')
-      .delete()
-      .neq('id', '00000000-0000-0000-0000-000000000000');
-
-    if (deleteError) {
-      throw new Error(`Failed to clear existing data: ${deleteError.message}`);
+    // Clear existing data using TRUNCATE (much faster than DELETE)
+    console.log(`[${runId}] Clearing existing retraction data with TRUNCATE...`);
+    const { error: truncateError } = await supabase.rpc('truncate_retractions');
+    
+    if (truncateError) {
+      // Fallback to delete in smaller batches if truncate fails
+      console.log(`[${runId}] TRUNCATE failed, trying batch delete...`);
+      let deleted = 0;
+      while (true) {
+        const { data, error } = await supabase
+          .from('retractions')
+          .delete()
+          .limit(5000)
+          .select('id');
+        
+        if (error) {
+          console.error(`[${runId}] Batch delete error:`, error.message);
+          break;
+        }
+        if (!data || data.length === 0) break;
+        deleted += data.length;
+        console.log(`[${runId}] Deleted ${deleted} records so far...`);
+      }
     }
 
     // Fetch CSV with streaming

@@ -7,12 +7,15 @@ import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
 import { Database, RefreshCw, CheckCircle, XCircle, Loader2 } from "lucide-react";
 
+const ESTIMATED_TOTAL_RECORDS = 50000;
+
 interface SyncStatus {
   status: 'idle' | 'syncing' | 'success' | 'error';
   message?: string;
   totalRecords?: number;
   failedRecords?: number;
   runId?: string;
+  processedCount?: number;
 }
 
 export default function DatabaseSyncButton() {
@@ -68,9 +71,11 @@ export default function DatabaseSyncButton() {
         toast.error(`Sync failed: ${statusData.error_message}`);
       } else {
         // Still running - update progress
+        const processed = statusData.processed_count || 0;
         setSyncStatus(prev => ({
           ...prev,
-          message: `Processing... ${statusData.processed_count?.toLocaleString() || 0} records (batch ${statusData.batch_number || 0})`,
+          processedCount: processed,
+          message: `Processing... ${processed.toLocaleString()} records`,
         }));
       }
     } catch (error) {
@@ -147,13 +152,23 @@ export default function DatabaseSyncButton() {
 
         {syncStatus.status === 'syncing' && (
           <div className="space-y-3">
-            <div className="flex items-center gap-2 text-sm text-muted-foreground">
-              <Loader2 className="h-4 w-4 animate-spin" />
-              <span>{syncStatus.message || 'Syncing...'}</span>
+            <div className="flex items-center justify-between text-sm">
+              <div className="flex items-center gap-2 text-muted-foreground">
+                <Loader2 className="h-4 w-4 animate-spin" />
+                <span>{syncStatus.message || 'Syncing...'}</span>
+              </div>
+              {syncStatus.processedCount !== undefined && (
+                <span className="font-medium text-primary">
+                  {Math.min(100, Math.round((syncStatus.processedCount / ESTIMATED_TOTAL_RECORDS) * 100))}%
+                </span>
+              )}
             </div>
-            <Progress value={undefined} className="w-full" />
+            <Progress 
+              value={syncStatus.processedCount ? Math.min(100, (syncStatus.processedCount / ESTIMATED_TOTAL_RECORDS) * 100) : 0} 
+              className="w-full" 
+            />
             <p className="text-xs text-muted-foreground">
-              Processing ~50,000 retraction records. This runs in the background...
+              Processing ~{ESTIMATED_TOTAL_RECORDS.toLocaleString()} retraction records...
             </p>
             <Button onClick={handleRetry} variant="ghost" size="sm" className="w-full">
               Cancel
