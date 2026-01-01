@@ -1,6 +1,11 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
+// Declare EdgeRuntime for Supabase Edge Functions
+declare const EdgeRuntime: {
+  waitUntil(promise: Promise<unknown>): void;
+};
+
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
@@ -8,41 +13,32 @@ const corsHeaders = {
 
 const GITLAB_CSV_URL = 'https://gitlab.com/crossref/retraction-watch-data/-/raw/main/retraction_watch.csv';
 
-serve(async (req) => {
-  if (req.method === 'OPTIONS') {
-    return new Response(null, { headers: corsHeaders });
-  }
+// Background sync task
+async function performSync(runId: string) {
+  const supabaseUrl = Deno.env.get('SUPABASE_URL')!;
+  const supabaseKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
+  const supabase = createClient(supabaseUrl, supabaseKey);
+
+  const updateProgress = async (updates: Record<string, unknown>) => {
+    await supabase.from('retraction_sync_runs').update(updates).eq('id', runId);
+  };
 
   try {
-    console.log('=== Starting Retraction Watch Database Sync ===');
-    console.log(`Timestamp: ${new Date().toISOString()}`);
+    console.log(`[${runId}] Starting background sync...`);
     
-    const supabaseUrl = Deno.env.get('SUPABASE_URL');
-    const supabaseKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
-    
-    if (!supabaseUrl || !supabaseKey) {
-      throw new Error('Missing Supabase configuration');
-    }
-    
-    const supabase = createClient(supabaseUrl, supabaseKey);
-
-    // Clear existing data first
-    console.log('Step 1: Clearing existing retraction data...');
+    // Clear existing data
+    console.log(`[${runId}] Clearing existing retraction data...`);
     const { error: deleteError } = await supabase
       .from('retractions')
       .delete()
       .neq('id', '00000000-0000-0000-0000-000000000000');
 
     if (deleteError) {
-      console.error('Error clearing retractions:', deleteError.message);
       throw new Error(`Failed to clear existing data: ${deleteError.message}`);
     }
-    console.log('Existing data cleared successfully');
 
     // Fetch CSV with streaming
-    console.log('Step 2: Fetching CSV from GitLab (streaming)...');
-    console.log(`URL: ${GITLAB_CSV_URL}`);
-    
+    console.log(`[${runId}] Fetching CSV from GitLab...`);
     const response = await fetch(GITLAB_CSV_URL);
     
     if (!response.ok) {
@@ -61,104 +57,177 @@ serve(async (req) => {
     let processedCount = 0;
     let errorCount = 0;
     let batchNumber = 0;
-    const batchSize = 500;
+    const batchSize = 1000; // Larger batches for efficiency
     let isFirstLine = true;
 
-    console.log('Step 3: Processing CSV stream...');
+    console.log(`[${runId}] Processing CSV stream...`);
 
     while (true) {
       const { done, value } = await reader.read();
       
       if (done) {
-        // Process remaining buffer
         if (buffer.trim()) {
           const row = parseCSVRow(buffer, headers);
-          if (row) {
-            batch.push(row);
-          }
+          if (row) batch.push(row);
         }
         break;
       }
 
       buffer += decoder.decode(value, { stream: true });
       const lines = buffer.split('\n');
-      buffer = lines.pop() || ''; // Keep incomplete line in buffer
+      buffer = lines.pop() || '';
 
       for (const line of lines) {
         if (!line.trim()) continue;
 
         if (isFirstLine) {
           headers = parseCSVLine(line);
-          console.log(`Headers found: ${headers.length} columns`);
+          console.log(`[${runId}] Headers: ${headers.length} columns`);
           isFirstLine = false;
           continue;
         }
 
         const row = parseCSVRow(line, headers);
-        if (row) {
-          batch.push(row);
-        }
+        if (row) batch.push(row);
 
-        // Insert batch when full
         if (batch.length >= batchSize) {
           batchNumber++;
-          const { error: insertError } = await supabase
-            .from('retractions')
-            .insert(batch);
+          const { error: insertError } = await supabase.from('retractions').insert(batch);
 
           if (insertError) {
-            console.error(`Batch ${batchNumber} failed:`, insertError.message);
+            console.error(`[${runId}] Batch ${batchNumber} failed:`, insertError.message);
             errorCount += batch.length;
           } else {
             processedCount += batch.length;
-            console.log(`Batch ${batchNumber} complete - ${processedCount} records inserted`);
+            console.log(`[${runId}] Batch ${batchNumber}: ${processedCount} records`);
           }
+          
+          // Update progress every 5 batches
+          if (batchNumber % 5 === 0) {
+            await updateProgress({ processed_count: processedCount, failed_count: errorCount, batch_number: batchNumber });
+          }
+          
           batch = [];
         }
       }
     }
 
-    // Insert final batch
+    // Final batch
     if (batch.length > 0) {
       batchNumber++;
-      const { error: insertError } = await supabase
-        .from('retractions')
-        .insert(batch);
-
+      const { error: insertError } = await supabase.from('retractions').insert(batch);
       if (insertError) {
-        console.error(`Final batch ${batchNumber} failed:`, insertError.message);
         errorCount += batch.length;
       } else {
         processedCount += batch.length;
-        console.log(`Final batch ${batchNumber} complete - ${processedCount} records inserted`);
       }
     }
 
-    console.log('=== Sync Complete ===');
-    console.log(`Successfully inserted: ${processedCount} records`);
-    console.log(`Failed: ${errorCount} records`);
+    console.log(`[${runId}] Sync complete: ${processedCount} records, ${errorCount} failed`);
+    
+    await updateProgress({
+      status: 'completed',
+      processed_count: processedCount,
+      failed_count: errorCount,
+      batch_number: batchNumber,
+      total_batches: batchNumber,
+      finished_at: new Date().toISOString(),
+    });
 
+  } catch (error) {
+    console.error(`[${runId}] Sync error:`, error);
+    await updateProgress({
+      status: 'failed',
+      error_message: error instanceof Error ? error.message : 'Unknown error',
+      finished_at: new Date().toISOString(),
+    });
+  }
+}
+
+serve(async (req) => {
+  if (req.method === 'OPTIONS') {
+    return new Response(null, { headers: corsHeaders });
+  }
+
+  try {
+    const supabaseUrl = Deno.env.get('SUPABASE_URL');
+    const supabaseKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+    
+    if (!supabaseUrl || !supabaseKey) {
+      throw new Error('Missing Supabase configuration');
+    }
+    
+    const supabase = createClient(supabaseUrl, supabaseKey);
+    const url = new URL(req.url);
+    const action = url.searchParams.get('action');
+
+    // Check status of a sync run
+    if (action === 'status') {
+      const runId = url.searchParams.get('runId');
+      if (!runId) {
+        return new Response(
+          JSON.stringify({ error: true, message: 'Missing runId parameter' }),
+          { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+        );
+      }
+      
+      const { data, error } = await supabase
+        .from('retraction_sync_runs')
+        .select('*')
+        .eq('id', runId)
+        .single();
+      
+      if (error) {
+        return new Response(
+          JSON.stringify({ error: true, message: error.message }),
+          { status: 404, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+        );
+      }
+      
+      return new Response(
+        JSON.stringify({ success: true, ...data }),
+        { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+
+    // Start a new sync
+    console.log('=== Starting Retraction Watch Database Sync ===');
+    
+    // Create sync run record
+    const { data: run, error: runError } = await supabase
+      .from('retraction_sync_runs')
+      .insert({ status: 'running' })
+      .select()
+      .single();
+
+    if (runError || !run) {
+      throw new Error(`Failed to create sync run: ${runError?.message}`);
+    }
+
+    const runId = run.id;
+    console.log(`Created sync run: ${runId}`);
+
+    // Start background task
+    EdgeRuntime.waitUntil(performSync(runId));
+
+    // Return immediately with run ID for polling
     return new Response(
       JSON.stringify({ 
         success: true, 
-        message: `Synced ${processedCount} retraction records from GitLab`,
-        totalRecords: processedCount,
-        failedRecords: errorCount,
-        totalBatches: batchNumber,
+        message: 'Sync started in background',
+        runId,
+        statusUrl: `?action=status&runId=${runId}`,
       }),
       { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );
 
   } catch (error) {
-    console.error('=== Sync Error ===');
-    console.error(error);
-    
-    const errorMessage = error instanceof Error ? error.message : 'Unknown error occurred';
+    console.error('=== Sync Error ===', error);
     
     return new Response(
       JSON.stringify({ 
         error: true,
-        message: errorMessage,
+        message: error instanceof Error ? error.message : 'Unknown error occurred',
         success: false,
       }),
       { 
@@ -169,7 +238,6 @@ serve(async (req) => {
   }
 });
 
-// Parse a single CSV line handling quoted fields
 function parseCSVLine(line: string): string[] {
   const result: string[] = [];
   let current = '';
@@ -197,10 +265,9 @@ function parseCSVLine(line: string): string[] {
   return result;
 }
 
-// Parse a CSV row into a database record
 function parseCSVRow(line: string, headers: string[]): Record<string, unknown> | null {
   const values = parseCSVLine(line);
-  if (values.length < 5) return null; // Skip invalid rows
+  if (values.length < 5) return null;
 
   const getValue = (headerName: string): string | null => {
     const idx = headers.indexOf(headerName);

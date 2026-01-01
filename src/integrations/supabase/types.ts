@@ -14,6 +14,42 @@ export type Database = {
   }
   public: {
     Tables: {
+      retraction_sync_runs: {
+        Row: {
+          batch_number: number
+          error_message: string | null
+          failed_count: number
+          finished_at: string | null
+          id: string
+          processed_count: number
+          started_at: string
+          status: string
+          total_batches: number | null
+        }
+        Insert: {
+          batch_number?: number
+          error_message?: string | null
+          failed_count?: number
+          finished_at?: string | null
+          id?: string
+          processed_count?: number
+          started_at?: string
+          status?: string
+          total_batches?: number | null
+        }
+        Update: {
+          batch_number?: number
+          error_message?: string | null
+          failed_count?: number
+          finished_at?: string | null
+          id?: string
+          processed_count?: number
+          started_at?: string
+          status?: string
+          total_batches?: number | null
+        }
+        Relationships: []
+      }
       retractions: {
         Row: {
           article_type: string | null

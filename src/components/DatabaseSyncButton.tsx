@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect, useRef } from "react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
@@ -12,33 +12,105 @@ interface SyncStatus {
   message?: string;
   totalRecords?: number;
   failedRecords?: number;
+  runId?: string;
 }
 
 export default function DatabaseSyncButton() {
   const [syncStatus, setSyncStatus] = useState<SyncStatus>({ status: 'idle' });
+  const pollIntervalRef = useRef<NodeJS.Timeout | null>(null);
+
+  const stopPolling = () => {
+    if (pollIntervalRef.current) {
+      clearInterval(pollIntervalRef.current);
+      pollIntervalRef.current = null;
+    }
+  };
+
+  useEffect(() => {
+    return () => stopPolling();
+  }, []);
+
+  const pollStatus = async (runId: string) => {
+    try {
+      const { data, error } = await supabase.functions.invoke('sync-retraction-database', {
+        body: null,
+        headers: {},
+      });
+      
+      // Use query params for status check
+      const response = await fetch(
+        `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/sync-retraction-database?action=status&runId=${runId}`,
+        {
+          headers: {
+            'Authorization': `Bearer ${import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY}`,
+            'apikey': import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY,
+          },
+        }
+      );
+      
+      const statusData = await response.json();
+      
+      if (statusData.status === 'completed') {
+        stopPolling();
+        setSyncStatus({
+          status: 'success',
+          message: `Synced ${statusData.processed_count?.toLocaleString()} records`,
+          totalRecords: statusData.processed_count,
+          failedRecords: statusData.failed_count,
+        });
+        toast.success(`Database synced: ${statusData.processed_count?.toLocaleString()} records`);
+      } else if (statusData.status === 'failed') {
+        stopPolling();
+        setSyncStatus({
+          status: 'error',
+          message: statusData.error_message || 'Sync failed',
+        });
+        toast.error(`Sync failed: ${statusData.error_message}`);
+      } else {
+        // Still running - update progress
+        setSyncStatus(prev => ({
+          ...prev,
+          message: `Processing... ${statusData.processed_count?.toLocaleString() || 0} records (batch ${statusData.batch_number || 0})`,
+        }));
+      }
+    } catch (error) {
+      console.error('Error polling status:', error);
+    }
+  };
 
   const handleSync = async () => {
-    setSyncStatus({ status: 'syncing', message: 'Connecting to GitLab...' });
+    setSyncStatus({ status: 'syncing', message: 'Starting sync...' });
     
     try {
       const { data, error } = await supabase.functions.invoke('sync-retraction-database');
       
       if (error) {
-        throw new Error(error.message || 'Failed to sync database');
+        throw new Error(error.message || 'Failed to start sync');
       }
       
       if (data?.error) {
-        throw new Error(data.message || 'Sync failed');
+        throw new Error(data.message || 'Sync failed to start');
       }
       
-      setSyncStatus({
-        status: 'success',
-        message: data.message,
-        totalRecords: data.totalRecords,
-        failedRecords: data.failedRecords,
-      });
-      
-      toast.success(`Database synced: ${data.totalRecords?.toLocaleString()} records`);
+      if (data?.runId) {
+        setSyncStatus({
+          status: 'syncing',
+          message: 'Sync started, downloading CSV...',
+          runId: data.runId,
+        });
+        
+        // Start polling for status
+        pollIntervalRef.current = setInterval(() => pollStatus(data.runId), 3000);
+      } else {
+        // Fallback for immediate response
+        setSyncStatus({
+          status: 'success',
+          message: data.message,
+          totalRecords: data.totalRecords,
+          failedRecords: data.failedRecords,
+        });
+        toast.success(`Database synced: ${data.totalRecords?.toLocaleString()} records`);
+      }
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Unknown error';
       setSyncStatus({
@@ -50,6 +122,7 @@ export default function DatabaseSyncButton() {
   };
 
   const handleRetry = () => {
+    stopPolling();
     setSyncStatus({ status: 'idle' });
   };
 
@@ -80,14 +153,17 @@ export default function DatabaseSyncButton() {
             </div>
             <Progress value={undefined} className="w-full" />
             <p className="text-xs text-muted-foreground">
-              This may take a few minutes for large datasets...
+              Processing ~50,000 retraction records. This runs in the background...
             </p>
+            <Button onClick={handleRetry} variant="ghost" size="sm" className="w-full">
+              Cancel
+            </Button>
           </div>
         )}
 
         {syncStatus.status === 'success' && (
           <div className="space-y-3">
-            <div className="flex items-center gap-2 text-success">
+            <div className="flex items-center gap-2 text-green-600 dark:text-green-400">
               <CheckCircle className="h-5 w-5" />
               <span className="font-medium">Sync Complete</span>
             </div>
