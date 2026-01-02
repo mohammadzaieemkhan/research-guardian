@@ -1,5 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import Papa from "https://esm.sh/papaparse@5.4.1";
 
 // Declare EdgeRuntime for Supabase Edge Functions
 declare const EdgeRuntime: {
@@ -11,7 +12,9 @@ const corsHeaders = {
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
 };
 
-const GITLAB_CSV_URL = 'https://gitlab.com/crossref/retraction-watch-data/-/raw/main/retraction_watch.csv';
+// Source of truth (requested):
+// https://gitlab.com/crossref/retraction-watch-data/-/raw/main/UpdatedPapers.csv
+const GITLAB_CSV_URL = 'https://gitlab.com/crossref/retraction-watch-data/-/raw/main/UpdatedPapers.csv';
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -21,12 +24,12 @@ async function performSync(runId: string) {
   const supabaseKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
   const supabase = createClient(supabaseUrl, supabaseKey);
 
-
   const updateProgress = async (updates: Record<string, unknown>) => {
-    await supabase.from('retraction_sync_runs').update(updates).eq('id', runId);
+    const { error } = await supabase.from('retraction_sync_runs').update(updates).eq('id', runId);
+    if (error) console.warn(`[${runId}] Progress update warning: ${error.message}`);
   };
 
-  const isTransientInsertError = (message: string) => {
+  const isTransientDbError = (message: string) => {
     const msg = message.toLowerCase();
     return (
       msg.includes('statement timeout') ||
@@ -38,24 +41,20 @@ async function performSync(runId: string) {
   };
 
   const insertBatchWithRetry = async (rows: Record<string, unknown>[], batchNo: number) => {
-    let delayMs = 500;
+    let delayMs = 750;
 
     for (let attempt = 1; attempt <= 5; attempt++) {
       const { error } = await supabase.from('retractions').insert(rows);
-
       if (!error) return;
 
       const message = error.message ?? 'Unknown insert error';
-      if (!isTransientInsertError(message)) {
+      if (!isTransientDbError(message)) {
         throw new Error(`Batch ${batchNo} failed: ${message}`);
       }
 
-      console.warn(
-        `[${runId}] Batch ${batchNo} transient insert error (attempt ${attempt}/5): ${message}`,
-      );
-
+      console.warn(`[${runId}] Batch ${batchNo} transient insert error (attempt ${attempt}/5): ${message}`);
       await sleep(delayMs);
-      delayMs *= 2;
+      delayMs = Math.min(delayMs * 2, 10_000);
     }
 
     throw new Error(`Batch ${batchNo} failed after retries`);
@@ -64,7 +63,7 @@ async function performSync(runId: string) {
   try {
     console.log(`[${runId}] Starting background sync...`);
 
-    // Clear existing data using TRUNCATE
+    // Clear existing data using TRUNCATE (fast)
     console.log(`[${runId}] Clearing existing retraction data with TRUNCATE...`);
     const { error: truncateError } = await supabase.rpc('truncate_retractions');
 
@@ -73,106 +72,70 @@ async function performSync(runId: string) {
       throw new Error(`Failed to clear existing retractions: ${truncateError.message}`);
     }
 
-    // Fetch CSV with streaming
     console.log(`[${runId}] Fetching CSV from GitLab...`);
     const response = await fetch(GITLAB_CSV_URL);
-    
     if (!response.ok) {
       throw new Error(`Failed to fetch CSV: ${response.status} ${response.statusText}`);
     }
 
-    const reader = response.body?.getReader();
-    if (!reader) {
-      throw new Error('Failed to get response reader');
+    // Papa Parse (requested) – parse in memory for correctness (handles quotes/newlines)
+    const csvText = await response.text();
+    const parsed = Papa.parse<Record<string, string | undefined>>(csvText, {
+      header: true,
+      skipEmptyLines: true,
+      transformHeader: (h) => h.trim(),
+    });
+
+    if (parsed.errors?.length) {
+      console.warn(`[${runId}] CSV parse warnings: ${parsed.errors.length}`);
+      console.warn(`[${runId}] First parse warning:`, parsed.errors[0]);
     }
 
-    const decoder = new TextDecoder();
-    let buffer = '';
-    let headers: string[] = [];
-    let batch: Record<string, unknown>[] = [];
+    const allRows = (parsed.data ?? [])
+      .map(mapCsvRow)
+      .filter((r): r is Record<string, unknown> => Boolean(r));
+
+    const batchSize = 500; // requested & reduces number of DB calls
+    const totalBatches = Math.ceil(allRows.length / batchSize);
+
     let processedCount = 0;
     let errorCount = 0;
     let batchNumber = 0;
-    const batchSize = 100; // Smaller batches to avoid DB statement timeouts
-    let isFirstLine = true;
 
-    console.log(`[${runId}] Processing CSV stream...`);
+    console.log(`[${runId}] Parsed ${allRows.length} rows. Inserting in ${totalBatches} batches...`);
 
-    while (true) {
-      const { done, value } = await reader.read();
-
-      if (done) {
-        if (buffer.trim()) {
-          const row = parseCSVRow(buffer, headers);
-          if (row) batch.push(row);
-        }
-        break;
-      }
-
-      buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split('\n');
-      buffer = lines.pop() || '';
-
-      for (const line of lines) {
-        if (!line.trim()) continue;
-
-        if (isFirstLine) {
-          headers = parseCSVLine(line);
-          console.log(`[${runId}] Headers: ${headers.length} columns`);
-          isFirstLine = false;
-          continue;
-        }
-
-        const row = parseCSVRow(line, headers);
-        if (row) batch.push(row);
-
-        if (batch.length >= batchSize) {
-          batchNumber++;
-
-          // Insert with retry/backoff to handle transient backend/DB timeouts.
-          await insertBatchWithRetry(batch, batchNumber);
-
-          processedCount += batch.length;
-          console.log(`[${runId}] Batch ${batchNumber}: ${processedCount} records`);
-
-          // Update progress every batch (cheap row update)
-          await updateProgress({
-            processed_count: processedCount,
-            failed_count: errorCount,
-            batch_number: batchNumber,
-          });
-
-          batch = [];
-        }
-      }
-    }
-
-    // Final batch
-    if (batch.length > 0) {
+    for (let i = 0; i < allRows.length; i += batchSize) {
       batchNumber++;
+      const batch = allRows.slice(i, i + batchSize);
 
-      await insertBatchWithRetry(batch, batchNumber);
-
-      processedCount += batch.length;
+      try {
+        await insertBatchWithRetry(batch, batchNumber);
+        processedCount += batch.length;
+      } catch (e) {
+        errorCount += batch.length;
+        console.error(`[${runId}] Batch ${batchNumber} failed permanently:`, e);
+      }
 
       await updateProgress({
         processed_count: processedCount,
         failed_count: errorCount,
         batch_number: batchNumber,
+        total_batches: totalBatches,
       });
+
+      console.log(`[${runId}] Batch ${batchNumber}/${totalBatches}: processed=${processedCount}, failed=${errorCount}`);
     }
 
     console.log(`[${runId}] Sync complete: ${processedCount} records, ${errorCount} failed`);
-    
+
     await updateProgress({
       status: 'completed',
       processed_count: processedCount,
       failed_count: errorCount,
       batch_number: batchNumber,
-      total_batches: batchNumber,
+      total_batches: totalBatches,
       finished_at: new Date().toISOString(),
     });
-
   } catch (error) {
     console.error(`[${runId}] Sync error:`, error);
     await updateProgress({
@@ -242,18 +205,55 @@ serve(async (req) => {
     // Start a new sync
     console.log('=== Starting Retraction Watch Database Sync ===');
 
-    // Create sync run record
-    const { data: run, error: runError } = await supabase
+    // Prevent concurrent runs (huge source of timeouts)
+    const { data: existing, error: existingError } = await supabase
       .from('retraction_sync_runs')
-      .insert({ status: 'running' })
-      .select()
-      .single();
+      .select('id, started_at')
+      .eq('status', 'running')
+      .order('started_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
 
-    if (runError || !run) {
-      throw new Error(`Failed to create sync run: ${runError?.message}`);
+    if (!existingError && existing?.id) {
+      return new Response(
+        JSON.stringify({
+          success: true,
+          message: 'A sync is already running',
+          runId: existing.id,
+          statusUrl: `?action=status&runId=${existing.id}`,
+        }),
+        { headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+      );
     }
 
-    const newRunId = run.id;
+    const newRunId = crypto.randomUUID();
+
+    // Create sync run record (no SELECT/returning)
+    let lastErr: unknown = null;
+    for (let attempt = 1; attempt <= 5; attempt++) {
+      const { error: runError } = await supabase.from('retraction_sync_runs').insert({
+        id: newRunId,
+        status: 'running',
+      });
+
+      if (!runError) {
+        lastErr = null;
+        break;
+      }
+
+      lastErr = runError;
+      const msg = (runError.message ?? '').toLowerCase();
+      const transient = msg.includes('timeout') || msg.includes('upstream request timeout');
+      if (!transient) break;
+
+      await sleep(500 * attempt);
+    }
+
+    if (lastErr) {
+      const message = lastErr instanceof Error ? lastErr.message : String(lastErr);
+      throw new Error(`Failed to create sync run: ${message}`);
+    }
+
     console.log(`Created sync run: ${newRunId}`);
 
     // Start background task
@@ -286,87 +286,75 @@ serve(async (req) => {
   }
 });
 
-function parseCSVLine(line: string): string[] {
-  const result: string[] = [];
-  let current = '';
-  let inQuotes = false;
-  
-  for (let i = 0; i < line.length; i++) {
-    const char = line[i];
-    const nextChar = line[i + 1];
-    
-    if (char === '"') {
-      if (inQuotes && nextChar === '"') {
-        current += '"';
-        i++;
-      } else {
-        inQuotes = !inQuotes;
-      }
-    } else if (char === ',' && !inQuotes) {
-      result.push(current.trim());
-      current = '';
-    } else {
-      current += char;
-    }
+type CsvRow = Record<string, string | undefined>;
+
+function getString(row: CsvRow, ...keys: string[]): string | null {
+  for (const key of keys) {
+    const value = row[key];
+    if (typeof value === 'string' && value.trim() !== '') return value.trim();
   }
-  result.push(current.trim());
-  return result;
+  return null;
 }
 
-function parseCSVRow(line: string, headers: string[]): Record<string, unknown> | null {
-  const values = parseCSVLine(line);
-  if (values.length < 5) return null;
+function parseBoolean(value: string | null): boolean | null {
+  if (value === null) return null;
+  const v = value.trim().toLowerCase();
+  if (['true', '1', 'yes', 'y'].includes(v)) return true;
+  if (['false', '0', 'no', 'n'].includes(v)) return false;
+  return null;
+}
 
-  const getValue = (headerName: string): string | null => {
-    const idx = headers.indexOf(headerName);
-    if (idx === -1) return null;
-    const val = values[idx];
-    return val && val.trim() !== '' ? val.trim() : null;
-  };
+function mapCsvRow(row: CsvRow): Record<string, unknown> | null {
+  // Keep this tolerant to minor header naming differences.
+  const recordId = getString(row, 'Record ID', 'RecordID', 'record_id', 'recordid');
+  const title = getString(row, 'Title', 'title');
+
+  // Skip totally empty rows
+  if (!recordId && !title) return null;
 
   return {
-    record_id: getValue('Record ID'),
-    title: getValue('Title'),
-    subject: getValue('Subject'),
-    institution: getValue('Institution'),
-    journal: getValue('Journal'),
-    publisher: getValue('Publisher'),
-    country: getValue('Country'),
-    author: getValue('Author'),
-    urls: getValue('URLS'),
-    article_type: getValue('ArticleType'),
-    retraction_date: parseDate(getValue('RetractionDate')),
-    retraction_doi: getValue('RetractionDOI'),
-    retraction_pubmed_id: getValue('RetractionPubMedID'),
-    original_paper_date: parseDate(getValue('OriginalPaperDate')),
-    original_paper_doi: getValue('OriginalPaperDOI'),
-    original_paper_pubmed_id: getValue('OriginalPaperPubMedID'),
-    retraction_nature: getValue('RetractionNature'),
-    reason: getValue('Reason'),
-    paywalled: getValue('Paywalled')?.toLowerCase() === 'true' || getValue('Paywalled') === '1',
-    notes: getValue('Notes'),
+    record_id: recordId,
+    title,
+    subject: getString(row, 'Subject', 'subject'),
+    institution: getString(row, 'Institution', 'institution'),
+    journal: getString(row, 'Journal', 'journal'),
+    publisher: getString(row, 'Publisher', 'publisher'),
+    country: getString(row, 'Country', 'country'),
+    author: getString(row, 'Author', 'author'),
+    urls: getString(row, 'URLS', 'URLs', 'Urls', 'urls', 'URL'),
+    article_type: getString(row, 'ArticleType', 'Article Type', 'article_type'),
+    retraction_date: parseDate(getString(row, 'RetractionDate', 'Retraction Date', 'retraction_date')),
+    retraction_doi: getString(row, 'RetractionDOI', 'Retraction DOI', 'retraction_doi'),
+    retraction_pubmed_id: getString(row, 'RetractionPubMedID', 'Retraction PubMed ID', 'retraction_pubmed_id'),
+    original_paper_date: parseDate(getString(row, 'OriginalPaperDate', 'Original Paper Date', 'original_paper_date')),
+    original_paper_doi: getString(row, 'OriginalPaperDOI', 'Original Paper DOI', 'original_paper_doi'),
+    original_paper_pubmed_id: getString(row, 'OriginalPaperPubMedID', 'Original Paper PubMed ID', 'original_paper_pubmed_id'),
+    retraction_nature: getString(row, 'RetractionNature', 'Retraction Nature', 'retraction_nature'),
+    reason: getString(row, 'Reason', 'reason'),
+    paywalled: parseBoolean(getString(row, 'Paywalled', 'paywalled')),
+    notes: getString(row, 'Notes', 'notes'),
   };
 }
 
 function parseDate(dateValue: string | null): string | null {
   if (!dateValue || dateValue.trim() === '') return null;
-  
+
   try {
     const cleaned = dateValue.trim();
     let date = new Date(cleaned);
-    
+
+    // Try common numeric formats when native parsing fails
     if (isNaN(date.getTime())) {
-      const parts = cleaned.split(/[\/\-]/);
+      const parts = cleaned.split(/[\/\-]/).map((p) => p.trim()).filter(Boolean);
       if (parts.length === 3) {
-        const [a, b, c] = parts.map(p => parseInt(p, 10));
-        if (c > 1000) {
-          date = new Date(c, a - 1, b);
-        } else if (a > 1000) {
-          date = new Date(a, b - 1, c);
-        }
+        const [a, b, c] = parts.map((p) => parseInt(p, 10));
+        // Heuristic: if first part is year
+        if (a > 1000) date = new Date(a, b - 1, c);
+        // Heuristic: if last part is year
+        else if (c > 1000) date = new Date(c, a - 1, b);
       }
     }
-    
+
     if (isNaN(date.getTime())) return null;
     return date.toISOString().split('T')[0];
   } catch {
