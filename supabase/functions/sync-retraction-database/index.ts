@@ -71,14 +71,14 @@ async function performSync(runId: string) {
     let processedCount = 0;
     let errorCount = 0;
     let batchNumber = 0;
-    const batchSize = 1000; // Larger batches for efficiency
+    const batchSize = 100; // Smaller batches to avoid DB statement timeouts
     let isFirstLine = true;
 
     console.log(`[${runId}] Processing CSV stream...`);
 
     while (true) {
       const { done, value } = await reader.read();
-      
+
       if (done) {
         if (buffer.trim()) {
           const row = parseCSVRow(buffer, headers);
@@ -115,12 +115,14 @@ async function performSync(runId: string) {
             processedCount += batch.length;
             console.log(`[${runId}] Batch ${batchNumber}: ${processedCount} records`);
           }
-          
-          // Update progress every 5 batches
-          if (batchNumber % 5 === 0) {
-            await updateProgress({ processed_count: processedCount, failed_count: errorCount, batch_number: batchNumber });
-          }
-          
+
+          // Update progress every batch (cheap row update)
+          await updateProgress({
+            processed_count: processedCount,
+            failed_count: errorCount,
+            batch_number: batchNumber,
+          });
+
           batch = [];
         }
       }
@@ -135,6 +137,12 @@ async function performSync(runId: string) {
       } else {
         processedCount += batch.length;
       }
+
+      await updateProgress({
+        processed_count: processedCount,
+        failed_count: errorCount,
+        batch_number: batchNumber,
+      });
     }
 
     console.log(`[${runId}] Sync complete: ${processedCount} records, ${errorCount} failed`);
@@ -166,47 +174,57 @@ serve(async (req) => {
   try {
     const supabaseUrl = Deno.env.get('SUPABASE_URL');
     const supabaseKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
-    
+
     if (!supabaseUrl || !supabaseKey) {
       throw new Error('Missing Supabase configuration');
     }
-    
+
     const supabase = createClient(supabaseUrl, supabaseKey);
     const url = new URL(req.url);
-    const action = url.searchParams.get('action');
 
-    // Check status of a sync run
+    let body: any = null;
+    // supabase-js invoke() sends JSON POST bodies; status polling uses that.
+    if (req.method !== 'GET') {
+      try {
+        body = await req.json();
+      } catch {
+        body = null;
+      }
+    }
+
+    const action = (body?.action as string | undefined) ?? url.searchParams.get('action') ?? undefined;
+    const runId = (body?.runId as string | undefined) ?? url.searchParams.get('runId') ?? undefined;
+
+    // Check status of a sync run (supports POST body or query params)
     if (action === 'status') {
-      const runId = url.searchParams.get('runId');
       if (!runId) {
         return new Response(
           JSON.stringify({ error: true, message: 'Missing runId parameter' }),
-          { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+          { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
         );
       }
-      
+
       const { data, error } = await supabase
         .from('retraction_sync_runs')
         .select('*')
         .eq('id', runId)
         .single();
-      
+
       if (error) {
         return new Response(
           JSON.stringify({ error: true, message: error.message }),
-          { status: 404, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+          { status: 404, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
         );
       }
-      
-      return new Response(
-        JSON.stringify({ success: true, ...data }),
-        { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
-      );
+
+      return new Response(JSON.stringify({ success: true, ...data }), {
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
     }
 
     // Start a new sync
     console.log('=== Starting Retraction Watch Database Sync ===');
-    
+
     // Create sync run record
     const { data: run, error: runError } = await supabase
       .from('retraction_sync_runs')
@@ -218,36 +236,35 @@ serve(async (req) => {
       throw new Error(`Failed to create sync run: ${runError?.message}`);
     }
 
-    const runId = run.id;
-    console.log(`Created sync run: ${runId}`);
+    const newRunId = run.id;
+    console.log(`Created sync run: ${newRunId}`);
 
     // Start background task
-    EdgeRuntime.waitUntil(performSync(runId));
+    EdgeRuntime.waitUntil(performSync(newRunId));
 
     // Return immediately with run ID for polling
     return new Response(
-      JSON.stringify({ 
-        success: true, 
+      JSON.stringify({
+        success: true,
         message: 'Sync started in background',
-        runId,
-        statusUrl: `?action=status&runId=${runId}`,
+        runId: newRunId,
+        statusUrl: `?action=status&runId=${newRunId}`,
       }),
-      { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      { headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
     );
-
   } catch (error) {
     console.error('=== Sync Error ===', error);
-    
+
     return new Response(
-      JSON.stringify({ 
+      JSON.stringify({
         error: true,
         message: error instanceof Error ? error.message : 'Unknown error occurred',
         success: false,
       }),
-      { 
-        status: 500, 
-        headers: { ...corsHeaders, 'Content-Type': 'application/json' } 
-      }
+      {
+        status: 500,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      },
     );
   }
 });

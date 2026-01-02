@@ -20,7 +20,7 @@ interface SyncStatus {
 
 export default function DatabaseSyncButton() {
   const [syncStatus, setSyncStatus] = useState<SyncStatus>({ status: 'idle' });
-  const pollIntervalRef = useRef<NodeJS.Timeout | null>(null);
+  const pollIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const stopPolling = () => {
     if (pollIntervalRef.current) {
@@ -35,24 +35,18 @@ export default function DatabaseSyncButton() {
 
   const pollStatus = async (runId: string) => {
     try {
-      const { data, error } = await supabase.functions.invoke('sync-retraction-database', {
-        body: null,
-        headers: {},
+      const { data: statusData, error } = await supabase.functions.invoke('sync-retraction-database', {
+        body: { action: 'status', runId },
       });
-      
-      // Use query params for status check
-      const response = await fetch(
-        `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/sync-retraction-database?action=status&runId=${runId}`,
-        {
-          headers: {
-            'Authorization': `Bearer ${import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY}`,
-            'apikey': import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY,
-          },
-        }
-      );
-      
-      const statusData = await response.json();
-      
+
+      if (error) {
+        throw new Error(error.message || 'Failed to fetch sync status');
+      }
+
+      if (!statusData || statusData.error) {
+        throw new Error(statusData?.message || 'Failed to fetch sync status');
+      }
+
       if (statusData.status === 'completed') {
         stopPolling();
         setSyncStatus({
@@ -70,9 +64,8 @@ export default function DatabaseSyncButton() {
         });
         toast.error(`Sync failed: ${statusData.error_message}`);
       } else {
-        // Still running - update progress
         const processed = statusData.processed_count || 0;
-        setSyncStatus(prev => ({
+        setSyncStatus((prev) => ({
           ...prev,
           processedCount: processed,
           message: `Processing... ${processed.toLocaleString()} records`,
