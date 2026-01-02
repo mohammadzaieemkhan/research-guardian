@@ -13,42 +13,64 @@ const corsHeaders = {
 
 const GITLAB_CSV_URL = 'https://gitlab.com/crossref/retraction-watch-data/-/raw/main/retraction_watch.csv';
 
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
 // Background sync task
 async function performSync(runId: string) {
   const supabaseUrl = Deno.env.get('SUPABASE_URL')!;
   const supabaseKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
   const supabase = createClient(supabaseUrl, supabaseKey);
 
+
   const updateProgress = async (updates: Record<string, unknown>) => {
     await supabase.from('retraction_sync_runs').update(updates).eq('id', runId);
   };
 
+  const isTransientInsertError = (message: string) => {
+    const msg = message.toLowerCase();
+    return (
+      msg.includes('statement timeout') ||
+      msg.includes('upstream request timeout') ||
+      msg.includes('timeout') ||
+      msg.includes('error code 520') ||
+      msg.includes('web server is returning an unknown error')
+    );
+  };
+
+  const insertBatchWithRetry = async (rows: Record<string, unknown>[], batchNo: number) => {
+    let delayMs = 500;
+
+    for (let attempt = 1; attempt <= 5; attempt++) {
+      const { error } = await supabase.from('retractions').insert(rows);
+
+      if (!error) return;
+
+      const message = error.message ?? 'Unknown insert error';
+      if (!isTransientInsertError(message)) {
+        throw new Error(`Batch ${batchNo} failed: ${message}`);
+      }
+
+      console.warn(
+        `[${runId}] Batch ${batchNo} transient insert error (attempt ${attempt}/5): ${message}`,
+      );
+
+      await sleep(delayMs);
+      delayMs *= 2;
+    }
+
+    throw new Error(`Batch ${batchNo} failed after retries`);
+  };
+
   try {
     console.log(`[${runId}] Starting background sync...`);
-    
-    // Clear existing data using TRUNCATE (much faster than DELETE)
+
+    // Clear existing data using TRUNCATE
     console.log(`[${runId}] Clearing existing retraction data with TRUNCATE...`);
     const { error: truncateError } = await supabase.rpc('truncate_retractions');
-    
+
     if (truncateError) {
-      // Fallback to delete in smaller batches if truncate fails
-      console.log(`[${runId}] TRUNCATE failed, trying batch delete...`);
-      let deleted = 0;
-      while (true) {
-        const { data, error } = await supabase
-          .from('retractions')
-          .delete()
-          .limit(5000)
-          .select('id');
-        
-        if (error) {
-          console.error(`[${runId}] Batch delete error:`, error.message);
-          break;
-        }
-        if (!data || data.length === 0) break;
-        deleted += data.length;
-        console.log(`[${runId}] Deleted ${deleted} records so far...`);
-      }
+      console.error(`[${runId}] TRUNCATE failed:`, truncateError.message);
+      throw new Error(`Failed to clear existing retractions: ${truncateError.message}`);
     }
 
     // Fetch CSV with streaming
@@ -106,15 +128,12 @@ async function performSync(runId: string) {
 
         if (batch.length >= batchSize) {
           batchNumber++;
-          const { error: insertError } = await supabase.from('retractions').insert(batch);
 
-          if (insertError) {
-            console.error(`[${runId}] Batch ${batchNumber} failed:`, insertError.message);
-            errorCount += batch.length;
-          } else {
-            processedCount += batch.length;
-            console.log(`[${runId}] Batch ${batchNumber}: ${processedCount} records`);
-          }
+          // Insert with retry/backoff to handle transient backend/DB timeouts.
+          await insertBatchWithRetry(batch, batchNumber);
+
+          processedCount += batch.length;
+          console.log(`[${runId}] Batch ${batchNumber}: ${processedCount} records`);
 
           // Update progress every batch (cheap row update)
           await updateProgress({
@@ -131,12 +150,10 @@ async function performSync(runId: string) {
     // Final batch
     if (batch.length > 0) {
       batchNumber++;
-      const { error: insertError } = await supabase.from('retractions').insert(batch);
-      if (insertError) {
-        errorCount += batch.length;
-      } else {
-        processedCount += batch.length;
-      }
+
+      await insertBatchWithRetry(batch, batchNumber);
+
+      processedCount += batch.length;
 
       await updateProgress({
         processed_count: processedCount,
