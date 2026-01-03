@@ -2,7 +2,6 @@ import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import Papa from "https://esm.sh/papaparse@5.4.1";
 
-// Declare EdgeRuntime for Supabase Edge Functions
 declare const EdgeRuntime: {
   waitUntil(promise: Promise<unknown>): void;
 };
@@ -12,137 +11,147 @@ const corsHeaders = {
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
 };
 
-// Source of truth (requested):
-// https://gitlab.com/crossref/retraction-watch-data/-/raw/main/UpdatedPapers.csv
 const GITLAB_CSV_URL = 'https://gitlab.com/crossref/retraction-watch-data/-/raw/main/UpdatedPapers.csv';
 
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-// Background sync task
-async function performSync(runId: string) {
+async function performSync(runId: string, forceFullSync: boolean) {
   const supabaseUrl = Deno.env.get('SUPABASE_URL')!;
   const supabaseKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
   const supabase = createClient(supabaseUrl, supabaseKey);
 
   const updateProgress = async (updates: Record<string, unknown>) => {
-    const { error } = await supabase.from('retraction_sync_runs').update(updates).eq('id', runId);
-    if (error) console.warn(`[${runId}] Progress update warning: ${error.message}`);
+    await supabase.from('retraction_sync_runs').update(updates).eq('id', runId);
   };
 
-  const isTransientDbError = (message: string) => {
-    const msg = message.toLowerCase();
-    return (
-      msg.includes('statement timeout') ||
-      msg.includes('upstream request timeout') ||
-      msg.includes('timeout') ||
-      msg.includes('error code 520') ||
-      msg.includes('web server is returning an unknown error')
-    );
-  };
-
-  const insertBatchWithRetry = async (rows: Record<string, unknown>[], batchNo: number) => {
-    let delayMs = 750;
-
-    for (let attempt = 1; attempt <= 5; attempt++) {
-      const { error } = await supabase.from('retractions').insert(rows);
-      if (!error) return;
-
-      const message = error.message ?? 'Unknown insert error';
-      if (!isTransientDbError(message)) {
-        throw new Error(`Batch ${batchNo} failed: ${message}`);
-      }
-
-      console.warn(`[${runId}] Batch ${batchNo} transient insert error (attempt ${attempt}/5): ${message}`);
-      await sleep(delayMs);
-      delayMs = Math.min(delayMs * 2, 10_000);
-    }
-
-    throw new Error(`Batch ${batchNo} failed after retries`);
+  const fail = async (msg: string) => {
+    console.error(`[${runId}] FAILED: ${msg}`);
+    await updateProgress({ status: 'failed', error_message: msg, finished_at: new Date().toISOString() });
   };
 
   try {
-    console.log(`[${runId}] Starting background sync...`);
+    console.log(`[${runId}] Starting sync (forceFullSync=${forceFullSync})...`);
 
-    // Clear existing data using TRUNCATE (fast)
-    console.log(`[${runId}] Clearing existing retraction data with TRUNCATE...`);
-    const { error: truncateError } = await supabase.rpc('truncate_retractions');
-
-    if (truncateError) {
-      console.error(`[${runId}] TRUNCATE failed:`, truncateError.message);
-      throw new Error(`Failed to clear existing retractions: ${truncateError.message}`);
+    // Check remote file metadata with HEAD request
+    const headRes = await fetch(GITLAB_CSV_URL, { method: 'HEAD' });
+    if (!headRes.ok) {
+      return fail(`HEAD request failed: ${headRes.status}`);
     }
 
-    console.log(`[${runId}] Fetching CSV from GitLab...`);
-    const response = await fetch(GITLAB_CSV_URL);
-    if (!response.ok) {
-      throw new Error(`Failed to fetch CSV: ${response.status} ${response.statusText}`);
+    const remoteEtag = headRes.headers.get('etag');
+    const remoteLastMod = headRes.headers.get('last-modified');
+    const remoteSize = headRes.headers.get('content-length');
+
+    // Fetch last known state
+    const { data: state } = await supabase
+      .from('retraction_source_state')
+      .select('*')
+      .eq('source_url', GITLAB_CSV_URL)
+      .maybeSingle();
+
+    const unchanged =
+      !forceFullSync &&
+      state &&
+      ((remoteEtag && state.etag === remoteEtag) ||
+        (remoteLastMod && state.last_modified === remoteLastMod && remoteSize && state.content_length === parseInt(remoteSize, 10)));
+
+    if (unchanged) {
+      console.log(`[${runId}] Remote CSV unchanged. Skipping download.`);
+      // Get current count
+      const { count } = await supabase.from('retractions').select('*', { count: 'exact', head: true });
+      await updateProgress({
+        status: 'completed',
+        processed_count: count ?? 0,
+        finished_at: new Date().toISOString(),
+      });
+      return;
     }
 
-    // Papa Parse (requested) – parse in memory for correctness (handles quotes/newlines)
-    const csvText = await response.text();
+    console.log(`[${runId}] Downloading CSV from GitLab...`);
+    const csvRes = await fetch(GITLAB_CSV_URL);
+    if (!csvRes.ok) {
+      return fail(`Failed to fetch CSV: ${csvRes.status}`);
+    }
+
+    const csvText = await csvRes.text();
+    console.log(`[${runId}] CSV downloaded (${(csvText.length / 1024 / 1024).toFixed(2)} MB). Parsing...`);
+
     const parsed = Papa.parse<Record<string, string | undefined>>(csvText, {
       header: true,
       skipEmptyLines: true,
-      transformHeader: (h) => h.trim(),
+      transformHeader: (h: string) => h.trim(),
     });
 
-    if (parsed.errors?.length) {
-      console.warn(`[${runId}] CSV parse warnings: ${parsed.errors.length}`);
-      console.warn(`[${runId}] First parse warning:`, parsed.errors[0]);
-    }
+    const allRows = (parsed.data ?? []).map(mapCsvRow).filter((r): r is Record<string, unknown> => Boolean(r));
+    console.log(`[${runId}] Parsed ${allRows.length} rows.`);
 
-    const allRows = (parsed.data ?? [])
-      .map(mapCsvRow)
-      .filter((r): r is Record<string, unknown> => Boolean(r));
-
-    const batchSize = 500; // requested & reduces number of DB calls
+    const batchSize = 1000;
     const totalBatches = Math.ceil(allRows.length / batchSize);
-
-    let processedCount = 0;
-    let errorCount = 0;
-    let batchNumber = 0;
-
-    console.log(`[${runId}] Parsed ${allRows.length} rows. Inserting in ${totalBatches} batches...`);
+    let processed = 0;
+    let failed = 0;
 
     for (let i = 0; i < allRows.length; i += batchSize) {
-      batchNumber++;
       const batch = allRows.slice(i, i + batchSize);
+      const batchNo = Math.floor(i / batchSize) + 1;
 
-      try {
-        await insertBatchWithRetry(batch, batchNumber);
-        processedCount += batch.length;
-      } catch (e) {
-        errorCount += batch.length;
-        console.error(`[${runId}] Batch ${batchNumber} failed permanently:`, e);
+      // Upsert with retry
+      let success = false;
+      for (let attempt = 1; attempt <= 4; attempt++) {
+        const { error } = await supabase
+          .from('retractions')
+          .upsert(batch, { onConflict: 'record_id', ignoreDuplicates: false });
+
+        if (!error) {
+          success = true;
+          break;
+        }
+
+        const msg = (error.message ?? '').toLowerCase();
+        const transient = msg.includes('timeout') || msg.includes('520');
+        if (!transient) {
+          console.error(`[${runId}] Batch ${batchNo} permanent error: ${error.message}`);
+          break;
+        }
+        console.warn(`[${runId}] Batch ${batchNo} transient error (attempt ${attempt}): ${error.message}`);
+        await sleep(500 * attempt);
+      }
+
+      if (success) {
+        processed += batch.length;
+      } else {
+        failed += batch.length;
       }
 
       await updateProgress({
-        processed_count: processedCount,
-        failed_count: errorCount,
-        batch_number: batchNumber,
+        processed_count: processed,
+        failed_count: failed,
+        batch_number: batchNo,
         total_batches: totalBatches,
       });
 
-      console.log(`[${runId}] Batch ${batchNumber}/${totalBatches}: processed=${processedCount}, failed=${errorCount}`);
+      if (batchNo % 20 === 0) {
+        console.log(`[${runId}] Progress: batch ${batchNo}/${totalBatches}, processed=${processed}, failed=${failed}`);
+      }
     }
 
-    console.log(`[${runId}] Sync complete: ${processedCount} records, ${errorCount} failed`);
+    // Save source state for next time
+    await supabase.from('retraction_source_state').upsert({
+      source_url: GITLAB_CSV_URL,
+      etag: remoteEtag,
+      last_modified: remoteLastMod,
+      content_length: remoteSize ? parseInt(remoteSize, 10) : null,
+      updated_at: new Date().toISOString(),
+    }, { onConflict: 'source_url' });
 
+    console.log(`[${runId}] Sync complete: ${processed} upserted, ${failed} failed`);
     await updateProgress({
       status: 'completed',
-      processed_count: processedCount,
-      failed_count: errorCount,
-      batch_number: batchNumber,
-      total_batches: totalBatches,
+      processed_count: processed,
+      failed_count: failed,
       finished_at: new Date().toISOString(),
     });
-  } catch (error) {
-    console.error(`[${runId}] Sync error:`, error);
-    await updateProgress({
-      status: 'failed',
-      error_message: error instanceof Error ? error.message : 'Unknown error',
-      finished_at: new Date().toISOString(),
-    });
+  } catch (e) {
+    await fail(e instanceof Error ? e.message : String(e));
   }
 }
 
@@ -154,16 +163,12 @@ serve(async (req) => {
   try {
     const supabaseUrl = Deno.env.get('SUPABASE_URL');
     const supabaseKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
-
-    if (!supabaseUrl || !supabaseKey) {
-      throw new Error('Missing Supabase configuration');
-    }
+    if (!supabaseUrl || !supabaseKey) throw new Error('Missing Supabase config');
 
     const supabase = createClient(supabaseUrl, supabaseKey);
     const url = new URL(req.url);
 
-    let body: any = null;
-    // supabase-js invoke() sends JSON POST bodies; status polling uses that.
+    let body: Record<string, unknown> | null = null;
     if (req.method !== 'GET') {
       try {
         body = await req.json();
@@ -172,192 +177,126 @@ serve(async (req) => {
       }
     }
 
-    const action = (body?.action as string | undefined) ?? url.searchParams.get('action') ?? undefined;
-    const runId = (body?.runId as string | undefined) ?? url.searchParams.get('runId') ?? undefined;
+    const action = (body?.action as string) ?? url.searchParams.get('action') ?? undefined;
+    const runId = (body?.runId as string) ?? url.searchParams.get('runId') ?? undefined;
+    const forceFullSync = body?.force === true;
 
-    // Check status of a sync run (supports POST body or query params)
+    // Status check
     if (action === 'status') {
       if (!runId) {
-        return new Response(
-          JSON.stringify({ error: true, message: 'Missing runId parameter' }),
-          { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
-        );
+        return new Response(JSON.stringify({ error: true, message: 'Missing runId' }), {
+          status: 400,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        });
       }
 
-      const { data, error } = await supabase
-        .from('retraction_sync_runs')
-        .select('*')
-        .eq('id', runId)
-        .single();
-
+      const { data, error } = await supabase.from('retraction_sync_runs').select('*').eq('id', runId).single();
       if (error) {
-        return new Response(
-          JSON.stringify({ error: true, message: error.message }),
-          { status: 404, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
-        );
+        return new Response(JSON.stringify({ error: true, message: error.message }), {
+          status: 404,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        });
       }
-
       return new Response(JSON.stringify({ success: true, ...data }), {
         headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       });
     }
 
-    // Start a new sync
-    console.log('=== Starting Retraction Watch Database Sync ===');
-
-    // Prevent concurrent runs (huge source of timeouts)
-    const { data: existing, error: existingError } = await supabase
+    // Prevent concurrent runs
+    const { data: existing } = await supabase
       .from('retraction_sync_runs')
-      .select('id, started_at')
+      .select('id')
       .eq('status', 'running')
-      .order('started_at', { ascending: false })
       .limit(1)
       .maybeSingle();
 
-    if (!existingError && existing?.id) {
+    if (existing?.id) {
       return new Response(
-        JSON.stringify({
-          success: true,
-          message: 'A sync is already running',
-          runId: existing.id,
-          statusUrl: `?action=status&runId=${existing.id}`,
-        }),
+        JSON.stringify({ success: true, message: 'A sync is already running', runId: existing.id }),
         { headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
       );
     }
 
+    // Create run
     const newRunId = crypto.randomUUID();
+    const { error: insertErr } = await supabase.from('retraction_sync_runs').insert({ id: newRunId, status: 'running' });
+    if (insertErr) throw new Error(`Failed to create run: ${insertErr.message}`);
 
-    // Create sync run record (no SELECT/returning)
-    let lastErr: unknown = null;
-    for (let attempt = 1; attempt <= 5; attempt++) {
-      const { error: runError } = await supabase.from('retraction_sync_runs').insert({
-        id: newRunId,
-        status: 'running',
-      });
+    EdgeRuntime.waitUntil(performSync(newRunId, forceFullSync));
 
-      if (!runError) {
-        lastErr = null;
-        break;
-      }
-
-      lastErr = runError;
-      const msg = (runError.message ?? '').toLowerCase();
-      const transient = msg.includes('timeout') || msg.includes('upstream request timeout');
-      if (!transient) break;
-
-      await sleep(500 * attempt);
-    }
-
-    if (lastErr) {
-      const message = lastErr instanceof Error ? lastErr.message : String(lastErr);
-      throw new Error(`Failed to create sync run: ${message}`);
-    }
-
-    console.log(`Created sync run: ${newRunId}`);
-
-    // Start background task
-    EdgeRuntime.waitUntil(performSync(newRunId));
-
-    // Return immediately with run ID for polling
     return new Response(
-      JSON.stringify({
-        success: true,
-        message: 'Sync started in background',
-        runId: newRunId,
-        statusUrl: `?action=status&runId=${newRunId}`,
-      }),
+      JSON.stringify({ success: true, message: 'Sync started', runId: newRunId }),
       { headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
     );
-  } catch (error) {
-    console.error('=== Sync Error ===', error);
-
+  } catch (e) {
+    console.error('Sync error:', e);
     return new Response(
-      JSON.stringify({
-        error: true,
-        message: error instanceof Error ? error.message : 'Unknown error occurred',
-        success: false,
-      }),
-      {
-        status: 500,
-        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-      },
+      JSON.stringify({ error: true, message: e instanceof Error ? e.message : 'Unknown error' }),
+      { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
     );
   }
 });
 
 type CsvRow = Record<string, string | undefined>;
 
-function getString(row: CsvRow, ...keys: string[]): string | null {
-  for (const key of keys) {
-    const value = row[key];
-    if (typeof value === 'string' && value.trim() !== '') return value.trim();
+function get(row: CsvRow, ...keys: string[]): string | null {
+  for (const k of keys) {
+    const v = row[k];
+    if (typeof v === 'string' && v.trim()) return v.trim();
   }
   return null;
 }
 
-function parseBoolean(value: string | null): boolean | null {
-  if (value === null) return null;
-  const v = value.trim().toLowerCase();
-  if (['true', '1', 'yes', 'y'].includes(v)) return true;
-  if (['false', '0', 'no', 'n'].includes(v)) return false;
+function parseBool(v: string | null): boolean | null {
+  if (!v) return null;
+  const lower = v.toLowerCase();
+  if (['true', '1', 'yes', 'y'].includes(lower)) return true;
+  if (['false', '0', 'no', 'n'].includes(lower)) return false;
   return null;
 }
 
-function mapCsvRow(row: CsvRow): Record<string, unknown> | null {
-  // Keep this tolerant to minor header naming differences.
-  const recordId = getString(row, 'Record ID', 'RecordID', 'record_id', 'recordid');
-  const title = getString(row, 'Title', 'title');
+function parseDate(v: string | null): string | null {
+  if (!v) return null;
+  try {
+    let d = new Date(v);
+    if (isNaN(d.getTime())) {
+      const parts = v.split(/[\/\-]/).map((p) => parseInt(p.trim(), 10));
+      if (parts.length === 3) {
+        const [a, b, c] = parts;
+        d = a > 1000 ? new Date(a, b - 1, c) : new Date(c, a - 1, b);
+      }
+    }
+    return isNaN(d.getTime()) ? null : d.toISOString().split('T')[0];
+  } catch {
+    return null;
+  }
+}
 
-  // Skip totally empty rows
+function mapCsvRow(row: CsvRow): Record<string, unknown> | null {
+  const recordId = get(row, 'Record ID', 'RecordID', 'record_id');
+  const title = get(row, 'Title', 'title');
   if (!recordId && !title) return null;
 
   return {
     record_id: recordId,
     title,
-    subject: getString(row, 'Subject', 'subject'),
-    institution: getString(row, 'Institution', 'institution'),
-    journal: getString(row, 'Journal', 'journal'),
-    publisher: getString(row, 'Publisher', 'publisher'),
-    country: getString(row, 'Country', 'country'),
-    author: getString(row, 'Author', 'author'),
-    urls: getString(row, 'URLS', 'URLs', 'Urls', 'urls', 'URL'),
-    article_type: getString(row, 'ArticleType', 'Article Type', 'article_type'),
-    retraction_date: parseDate(getString(row, 'RetractionDate', 'Retraction Date', 'retraction_date')),
-    retraction_doi: getString(row, 'RetractionDOI', 'Retraction DOI', 'retraction_doi'),
-    retraction_pubmed_id: getString(row, 'RetractionPubMedID', 'Retraction PubMed ID', 'retraction_pubmed_id'),
-    original_paper_date: parseDate(getString(row, 'OriginalPaperDate', 'Original Paper Date', 'original_paper_date')),
-    original_paper_doi: getString(row, 'OriginalPaperDOI', 'Original Paper DOI', 'original_paper_doi'),
-    original_paper_pubmed_id: getString(row, 'OriginalPaperPubMedID', 'Original Paper PubMed ID', 'original_paper_pubmed_id'),
-    retraction_nature: getString(row, 'RetractionNature', 'Retraction Nature', 'retraction_nature'),
-    reason: getString(row, 'Reason', 'reason'),
-    paywalled: parseBoolean(getString(row, 'Paywalled', 'paywalled')),
-    notes: getString(row, 'Notes', 'notes'),
+    subject: get(row, 'Subject', 'subject'),
+    institution: get(row, 'Institution', 'institution'),
+    journal: get(row, 'Journal', 'journal'),
+    publisher: get(row, 'Publisher', 'publisher'),
+    country: get(row, 'Country', 'country'),
+    author: get(row, 'Author', 'author'),
+    urls: get(row, 'URLS', 'URLs', 'urls', 'URL'),
+    article_type: get(row, 'ArticleType', 'Article Type', 'article_type'),
+    retraction_date: parseDate(get(row, 'RetractionDate', 'Retraction Date', 'retraction_date')),
+    retraction_doi: get(row, 'RetractionDOI', 'Retraction DOI', 'retraction_doi'),
+    retraction_pubmed_id: get(row, 'RetractionPubMedID', 'Retraction PubMed ID', 'retraction_pubmed_id'),
+    original_paper_date: parseDate(get(row, 'OriginalPaperDate', 'Original Paper Date', 'original_paper_date')),
+    original_paper_doi: get(row, 'OriginalPaperDOI', 'Original Paper DOI', 'original_paper_doi'),
+    original_paper_pubmed_id: get(row, 'OriginalPaperPubMedID', 'Original Paper PubMed ID', 'original_paper_pubmed_id'),
+    retraction_nature: get(row, 'RetractionNature', 'Retraction Nature', 'retraction_nature'),
+    reason: get(row, 'Reason', 'reason'),
+    paywalled: parseBool(get(row, 'Paywalled', 'paywalled')),
+    notes: get(row, 'Notes', 'notes'),
   };
-}
-
-function parseDate(dateValue: string | null): string | null {
-  if (!dateValue || dateValue.trim() === '') return null;
-
-  try {
-    const cleaned = dateValue.trim();
-    let date = new Date(cleaned);
-
-    // Try common numeric formats when native parsing fails
-    if (isNaN(date.getTime())) {
-      const parts = cleaned.split(/[\/\-]/).map((p) => p.trim()).filter(Boolean);
-      if (parts.length === 3) {
-        const [a, b, c] = parts.map((p) => parseInt(p, 10));
-        // Heuristic: if first part is year
-        if (a > 1000) date = new Date(a, b - 1, c);
-        // Heuristic: if last part is year
-        else if (c > 1000) date = new Date(c, a - 1, b);
-      }
-    }
-
-    if (isNaN(date.getTime())) return null;
-    return date.toISOString().split('T')[0];
-  } catch {
-    return null;
-  }
 }
