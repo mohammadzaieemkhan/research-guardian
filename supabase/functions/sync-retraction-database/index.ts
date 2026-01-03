@@ -32,15 +32,39 @@ async function performSync(runId: string, forceFullSync: boolean) {
   try {
     console.log(`[${runId}] Starting sync (forceFullSync=${forceFullSync})...`);
 
-    // Check remote file metadata with HEAD request
-    const headRes = await fetch(GITLAB_CSV_URL, { method: 'HEAD' });
-    if (!headRes.ok) {
-      return fail(`HEAD request failed: ${headRes.status}`);
-    }
+    // GitLab raw URLs commonly reject HEAD with 404.
+    // So we try HEAD first, then fall back to a cheap ranged GET (1 byte) to read headers.
+    const readRemoteMeta = async () => {
+      const headRes = await fetch(GITLAB_CSV_URL, { method: 'HEAD' });
+      if (headRes.ok) {
+        return {
+          etag: headRes.headers.get('etag'),
+          lastModified: headRes.headers.get('last-modified'),
+          size: headRes.headers.get('content-length'),
+        };
+      }
 
-    const remoteEtag = headRes.headers.get('etag');
-    const remoteLastMod = headRes.headers.get('last-modified');
-    const remoteSize = headRes.headers.get('content-length');
+      console.warn(`[${runId}] HEAD not supported (${headRes.status}). Falling back to ranged GET for metadata...`);
+      const metaRes = await fetch(GITLAB_CSV_URL, {
+        method: 'GET',
+        headers: { Range: 'bytes=0-0' },
+      });
+
+      if (!metaRes.ok) {
+        throw new Error(`Metadata request failed: ${metaRes.status}`);
+      }
+
+      return {
+        etag: metaRes.headers.get('etag'),
+        lastModified: metaRes.headers.get('last-modified'),
+        size: metaRes.headers.get('content-length'),
+      };
+    };
+
+    const meta = await readRemoteMeta();
+    const remoteEtag = meta.etag;
+    const remoteLastMod = meta.lastModified;
+    const remoteSize = meta.size;
 
     // Fetch last known state
     const { data: state } = await supabase
