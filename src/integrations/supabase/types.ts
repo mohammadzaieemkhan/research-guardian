@@ -14,6 +14,33 @@ export type Database = {
   }
   public: {
     Tables: {
+      retraction_source_state: {
+        Row: {
+          content_length: number | null
+          etag: string | null
+          id: string
+          last_modified: string | null
+          source_url: string
+          updated_at: string
+        }
+        Insert: {
+          content_length?: number | null
+          etag?: string | null
+          id?: string
+          last_modified?: string | null
+          source_url: string
+          updated_at?: string
+        }
+        Update: {
+          content_length?: number | null
+          etag?: string | null
+          id?: string
+          last_modified?: string | null
+          source_url?: string
+          updated_at?: string
+        }
+        Relationships: []
+      }
       retraction_sync_runs: {
         Row: {
           batch_number: number
