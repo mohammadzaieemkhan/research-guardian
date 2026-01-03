@@ -11,7 +11,15 @@ const corsHeaders = {
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
 };
 
-const GITLAB_CSV_URL = 'https://gitlab.com/crossref/retraction-watch-data/-/raw/main/UpdatedPapers.csv';
+const GITLAB_PROJECT = 'crossref/retraction-watch-data';
+const GITLAB_BRANCH = 'main';
+const GITLAB_FILE_PATH = 'retraction_watch.csv';
+
+// CSV download URL (this file exists in the repo)
+const GITLAB_CSV_URL = `https://gitlab.com/${GITLAB_PROJECT}/-/raw/${GITLAB_BRANCH}/${GITLAB_FILE_PATH}`;
+
+// GitLab API URL to fetch latest commit SHA for the file (used as the "version" for incremental sync)
+const GITLAB_COMMITS_API_URL = `https://gitlab.com/api/v4/projects/${encodeURIComponent(GITLAB_PROJECT)}/repository/commits?path=${encodeURIComponent(GITLAB_FILE_PATH)}&ref_name=${encodeURIComponent(GITLAB_BRANCH)}&per_page=1`;
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -32,39 +40,29 @@ async function performSync(runId: string, forceFullSync: boolean) {
   try {
     console.log(`[${runId}] Starting sync (forceFullSync=${forceFullSync})...`);
 
-    // GitLab raw URLs commonly reject HEAD with 404.
-    // So we try HEAD first, then fall back to a cheap ranged GET (1 byte) to read headers.
-    const readRemoteMeta = async () => {
-      const headRes = await fetch(GITLAB_CSV_URL, { method: 'HEAD' });
-      if (headRes.ok) {
-        return {
-          etag: headRes.headers.get('etag'),
-          lastModified: headRes.headers.get('last-modified'),
-          size: headRes.headers.get('content-length'),
-        };
-      }
+    // GitLab raw URLs can behave inconsistently for metadata requests.
+    // Instead, use the GitLab API to get the latest commit SHA for this file.
+    // That SHA is a stable "version" we can store to skip re-sync when nothing changed.
+    const commitRes = await fetch(GITLAB_COMMITS_API_URL, {
+      headers: { Accept: 'application/json' },
+    });
 
-      console.warn(`[${runId}] HEAD not supported (${headRes.status}). Falling back to ranged GET for metadata...`);
-      const metaRes = await fetch(GITLAB_CSV_URL, {
-        method: 'GET',
-        headers: { Range: 'bytes=0-0' },
-      });
+    if (!commitRes.ok) {
+      return fail(`Commit metadata request failed: ${commitRes.status}`);
+    }
 
-      if (!metaRes.ok) {
-        throw new Error(`Metadata request failed: ${metaRes.status}`);
-      }
+    const commits = (await commitRes.json()) as Array<{
+      id?: string;
+      committed_date?: string;
+      created_at?: string;
+    }>;
 
-      return {
-        etag: metaRes.headers.get('etag'),
-        lastModified: metaRes.headers.get('last-modified'),
-        size: metaRes.headers.get('content-length'),
-      };
-    };
+    const remoteCommit = commits?.[0]?.id ?? null;
+    const remoteCommitDate = commits?.[0]?.committed_date ?? commits?.[0]?.created_at ?? null;
 
-    const meta = await readRemoteMeta();
-    const remoteEtag = meta.etag;
-    const remoteLastMod = meta.lastModified;
-    const remoteSize = meta.size;
+    if (!remoteCommit) {
+      return fail('Commit metadata missing for CSV file');
+    }
 
     // Fetch last known state
     const { data: state } = await supabase
@@ -73,11 +71,7 @@ async function performSync(runId: string, forceFullSync: boolean) {
       .eq('source_url', GITLAB_CSV_URL)
       .maybeSingle();
 
-    const unchanged =
-      !forceFullSync &&
-      state &&
-      ((remoteEtag && state.etag === remoteEtag) ||
-        (remoteLastMod && state.last_modified === remoteLastMod && remoteSize && state.content_length === parseInt(remoteSize, 10)));
+    const unchanged = !forceFullSync && state?.etag === remoteCommit;
 
     if (unchanged) {
       console.log(`[${runId}] Remote CSV unchanged. Skipping download.`);
@@ -146,26 +140,32 @@ async function performSync(runId: string, forceFullSync: boolean) {
         failed += batch.length;
       }
 
-      await updateProgress({
-        processed_count: processed,
-        failed_count: failed,
-        batch_number: batchNo,
-        total_batches: totalBatches,
-      });
+      const shouldUpdate = batchNo === 1 || batchNo === totalBatches || batchNo % 5 === 0;
+      if (shouldUpdate) {
+        await updateProgress({
+          processed_count: processed,
+          failed_count: failed,
+          batch_number: batchNo,
+          total_batches: totalBatches,
+        });
+      }
 
       if (batchNo % 20 === 0) {
         console.log(`[${runId}] Progress: batch ${batchNo}/${totalBatches}, processed=${processed}, failed=${failed}`);
       }
     }
 
-    // Save source state for next time
-    await supabase.from('retraction_source_state').upsert({
-      source_url: GITLAB_CSV_URL,
-      etag: remoteEtag,
-      last_modified: remoteLastMod,
-      content_length: remoteSize ? parseInt(remoteSize, 10) : null,
-      updated_at: new Date().toISOString(),
-    }, { onConflict: 'source_url' });
+    // Save source state for next time (store commit SHA as "etag")
+    await supabase.from('retraction_source_state').upsert(
+      {
+        source_url: GITLAB_CSV_URL,
+        etag: remoteCommit,
+        last_modified: remoteCommitDate,
+        content_length: null,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'source_url' },
+    );
 
     console.log(`[${runId}] Sync complete: ${processed} upserted, ${failed} failed`);
     await updateProgress({
