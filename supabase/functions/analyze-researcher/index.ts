@@ -104,13 +104,20 @@ function parseCSV(content: string): RetractionRecord[] {
   const headerLine = lines[0];
   const headers = parseCSVLine(headerLine);
   
-  console.log(`CSV headers: ${headers.join(', ')}`);
+  console.log(`CSV headers (${headers.length}): ${headers.slice(0, 10).join(', ')}...`);
   
-  // Map header names to indices
+  // Map header names to indices - normalize by removing spaces and lowercasing
   const headerMap: { [key: string]: number } = {};
   headers.forEach((h, i) => {
-    headerMap[h.toLowerCase().replace(/\s+/g, '_')] = i;
+    // Store multiple variations for flexibility
+    const normalized = h.toLowerCase().replace(/\s+/g, '');
+    const withUnderscores = h.toLowerCase().replace(/\s+/g, '_');
+    headerMap[normalized] = i;
+    headerMap[withUnderscores] = i;
+    headerMap[h.toLowerCase()] = i;
   });
+  
+  console.log(`Header map keys: ${Object.keys(headerMap).slice(0, 20).join(', ')}`);
   
   const records: RetractionRecord[] = [];
   
@@ -119,36 +126,47 @@ function parseCSV(content: string): RetractionRecord[] {
       const fields = parseCSVLine(lines[i]);
       if (fields.length < 5) continue;
       
-      const getValue = (key: string): string => {
-        const idx = headerMap[key];
-        return idx !== undefined ? (fields[idx] || '') : '';
+      const getValue = (...keys: string[]): string => {
+        for (const key of keys) {
+          const normalized = key.toLowerCase().replace(/\s+/g, '');
+          const idx = headerMap[normalized];
+          if (idx !== undefined && fields[idx]) {
+            return fields[idx];
+          }
+        }
+        return '';
       };
       
       records.push({
-        record_id: getValue('record_id') || `row-${i}`,
-        title: getValue('title'),
-        subject: getValue('subject'),
-        institution: getValue('institution'),
-        journal: getValue('journal'),
-        publisher: getValue('publisher'),
-        country: getValue('country'),
-        author: getValue('author'),
-        urls: getValue('urls'),
-        article_type: getValue('articletype') || getValue('article_type'),
-        retraction_date: getValue('retractiondate') || getValue('retraction_date'),
-        retraction_doi: getValue('retractiondoi') || getValue('retraction_doi'),
-        retraction_pubmed_id: getValue('retractionpubmedid') || getValue('retraction_pubmed_id'),
-        original_paper_date: getValue('originalpaperdate') || getValue('original_paper_date'),
-        original_paper_doi: getValue('originalpaperdoi') || getValue('original_paper_doi'),
-        original_paper_pubmed_id: getValue('originalpaperpubmedid') || getValue('original_paper_pubmed_id'),
-        retraction_nature: getValue('retractionnature') || getValue('retraction_nature'),
-        reason: getValue('reason'),
-        paywalled: getValue('paywalled'),
-        notes: getValue('notes'),
+        record_id: getValue('Record ID', 'record_id', 'recordid') || `row-${i}`,
+        title: getValue('Title', 'title'),
+        subject: getValue('Subject', 'subject'),
+        institution: getValue('Institution', 'institution'),
+        journal: getValue('Journal', 'journal'),
+        publisher: getValue('Publisher', 'publisher'),
+        country: getValue('Country', 'country'),
+        author: getValue('Author', 'author'),
+        urls: getValue('URLS', 'urls', 'url'),
+        article_type: getValue('ArticleType', 'article_type', 'articletype'),
+        retraction_date: getValue('RetractionDate', 'retraction_date', 'retractiondate'),
+        retraction_doi: getValue('RetractionDOI', 'retraction_doi', 'retractiondoi'),
+        retraction_pubmed_id: getValue('RetractionPubMedID', 'retraction_pubmed_id'),
+        original_paper_date: getValue('OriginalPaperDate', 'original_paper_date'),
+        original_paper_doi: getValue('OriginalPaperDOI', 'original_paper_doi'),
+        original_paper_pubmed_id: getValue('OriginalPaperPubMedID', 'original_paper_pubmed_id'),
+        retraction_nature: getValue('RetractionNature', 'retraction_nature'),
+        reason: getValue('Reason', 'reason'),
+        paywalled: getValue('Paywalled', 'paywalled'),
+        notes: getValue('Notes', 'notes'),
       });
     } catch (e) {
       console.error(`Error parsing line ${i}:`, e);
     }
+  }
+  
+  console.log(`Successfully parsed ${records.length} records`);
+  if (records.length > 0) {
+    console.log(`Sample record author: "${records[0].author}", title: "${records[0].title?.slice(0, 50)}..."`);
   }
   
   return records;
@@ -801,14 +819,25 @@ serve(async (req) => {
     // Determine which retractions to use for scoring
     let confirmedRetractionList: RetractionMatch[] = [];
     
-    if (confirmedRetractions && confirmedRetractions.length > 0) {
-      confirmedRetractionList = retractionMatches.filter(m => 
-        confirmedRetractions.includes(m.retraction.id)
-      );
+    if (Array.isArray(confirmedRetractions)) {
+      // User explicitly confirmed (or rejected with empty array)
+      if (confirmedRetractions.length > 0) {
+        confirmedRetractionList = retractionMatches.filter(m => 
+          confirmedRetractions.includes(m.retraction.id)
+        );
+        console.log(`User confirmed ${confirmedRetractionList.length} retractions`);
+      } else {
+        // Empty array means user said "none match"
+        confirmedRetractionList = [];
+        console.log('User confirmed none of the retractions match');
+      }
     } else if (skipRetractionCheck) {
       confirmedRetractionList = [];
+      console.log('Skipping retraction check');
     } else {
+      // Auto-select high confidence matches
       confirmedRetractionList = retractionMatches.filter(m => m.confidence >= 80);
+      console.log(`Auto-selected ${confirmedRetractionList.length} high-confidence retractions`);
     }
 
     // Add keyword-based retractions from titles
