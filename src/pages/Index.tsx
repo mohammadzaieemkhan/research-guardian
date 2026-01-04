@@ -2,7 +2,6 @@ import { useState } from "react";
 import ResearcherInput from "@/components/ResearcherInput";
 import ResearcherDisambiguation from "@/components/ResearcherDisambiguation";
 import RetractionMatchDisambiguation from "@/components/RetractionMatchDisambiguation";
-import DatabaseSyncButton from "@/components/DatabaseSyncButton";
 import ScoreCard from "@/components/ScoreCard";
 import MetricsGrid from "@/components/MetricsGrid";
 import PublicationTimeline from "@/components/PublicationTimeline";
@@ -237,10 +236,6 @@ const Index = () => {
                   <BatchAnalysisInput onSubmit={handleBatchAnalyze} isLoading={isBatchLoading} />
                 </TabsContent>
               </Tabs>
-            </div>
-            
-            <div className="flex justify-center">
-              <DatabaseSyncButton />
             </div>
           </div>
         ) : batchResults.length > 0 ? (
