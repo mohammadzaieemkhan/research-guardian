@@ -62,148 +62,66 @@ const ELEVATED_RATE = 15;
 const SUSPICIOUS_RATE = 25;
 const EXTREME_RATE = 40;
 
-// Cache for parsed CSV data (in-memory, per isolate)
-let cachedRetractions: RetractionRecord[] | null = null;
-let cacheTimestamp: number = 0;
-const CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes
-
-// Parse CSV line handling quoted fields
-function parseCSVLine(line: string): string[] {
-  const fields: string[] = [];
-  let current = '';
-  let inQuotes = false;
+// Query retraction database for potential matches by author name
+async function queryRetractionsByAuthor(supabase: any, authorName: string): Promise<RetractionRecord[]> {
+  console.log(`Querying retractions database for author: ${authorName}`);
   
-  for (let i = 0; i < line.length; i++) {
-    const char = line[i];
-    
-    if (char === '"') {
-      if (inQuotes && line[i + 1] === '"') {
-        current += '"';
-        i++;
-      } else {
-        inQuotes = !inQuotes;
-      }
-    } else if (char === ',' && !inQuotes) {
-      fields.push(current.trim());
-      current = '';
-    } else {
-      current += char;
-    }
-  }
-  fields.push(current.trim());
+  // Extract name parts for search
+  const nameParts = authorName.toLowerCase()
+    .replace(/[^a-z\s]/g, '')
+    .split(' ')
+    .filter(p => p.length > 2);
   
-  return fields;
-}
-
-// Parse entire CSV content
-function parseCSV(content: string): RetractionRecord[] {
-  const lines = content.split('\n').filter(line => line.trim());
-  if (lines.length < 2) return [];
-  
-  // Expected header order based on GitLab structure
-  const headerLine = lines[0];
-  const headers = parseCSVLine(headerLine);
-  
-  console.log(`CSV headers (${headers.length}): ${headers.slice(0, 10).join(', ')}...`);
-  
-  // Map header names to indices - normalize by removing spaces and lowercasing
-  const headerMap: { [key: string]: number } = {};
-  headers.forEach((h, i) => {
-    // Store multiple variations for flexibility
-    const normalized = h.toLowerCase().replace(/\s+/g, '');
-    const withUnderscores = h.toLowerCase().replace(/\s+/g, '_');
-    headerMap[normalized] = i;
-    headerMap[withUnderscores] = i;
-    headerMap[h.toLowerCase()] = i;
-  });
-  
-  console.log(`Header map keys: ${Object.keys(headerMap).slice(0, 20).join(', ')}`);
-  
-  const records: RetractionRecord[] = [];
-  
-  for (let i = 1; i < lines.length; i++) {
-    try {
-      const fields = parseCSVLine(lines[i]);
-      if (fields.length < 5) continue;
-      
-      const getValue = (...keys: string[]): string => {
-        for (const key of keys) {
-          const normalized = key.toLowerCase().replace(/\s+/g, '');
-          const idx = headerMap[normalized];
-          if (idx !== undefined && fields[idx]) {
-            return fields[idx];
-          }
-        }
-        return '';
-      };
-      
-      records.push({
-        record_id: getValue('Record ID', 'record_id', 'recordid') || `row-${i}`,
-        title: getValue('Title', 'title'),
-        subject: getValue('Subject', 'subject'),
-        institution: getValue('Institution', 'institution'),
-        journal: getValue('Journal', 'journal'),
-        publisher: getValue('Publisher', 'publisher'),
-        country: getValue('Country', 'country'),
-        author: getValue('Author', 'author'),
-        urls: getValue('URLS', 'urls', 'url'),
-        article_type: getValue('ArticleType', 'article_type', 'articletype'),
-        retraction_date: getValue('RetractionDate', 'retraction_date', 'retractiondate'),
-        retraction_doi: getValue('RetractionDOI', 'retraction_doi', 'retractiondoi'),
-        retraction_pubmed_id: getValue('RetractionPubMedID', 'retraction_pubmed_id'),
-        original_paper_date: getValue('OriginalPaperDate', 'original_paper_date'),
-        original_paper_doi: getValue('OriginalPaperDOI', 'original_paper_doi'),
-        original_paper_pubmed_id: getValue('OriginalPaperPubMedID', 'original_paper_pubmed_id'),
-        retraction_nature: getValue('RetractionNature', 'retraction_nature'),
-        reason: getValue('Reason', 'reason'),
-        paywalled: getValue('Paywalled', 'paywalled'),
-        notes: getValue('Notes', 'notes'),
-      });
-    } catch (e) {
-      console.error(`Error parsing line ${i}:`, e);
-    }
+  if (nameParts.length === 0) {
+    console.log('No valid name parts to search');
+    return [];
   }
   
-  console.log(`Successfully parsed ${records.length} records`);
-  if (records.length > 0) {
-    console.log(`Sample record author: "${records[0].author}", title: "${records[0].title?.slice(0, 50)}..."`);
+  // Build search query - search for author names containing key name parts
+  // Use the most distinctive parts (usually last name)
+  const searchTerms = nameParts.slice(0, 3); // Use up to 3 name parts
+  console.log(`Search terms: ${searchTerms.join(', ')}`);
+  
+  // Query using ilike for each term
+  let query = supabase.from('retractions').select('*');
+  
+  // Search in author field for each term
+  for (const term of searchTerms) {
+    query = query.ilike('author', `%${term}%`);
   }
   
-  return records;
-}
-
-// Fetch and parse retraction data from storage
-async function getRetractionData(supabase: any): Promise<RetractionRecord[]> {
-  const now = Date.now();
-  
-  // Return cached data if still valid
-  if (cachedRetractions && (now - cacheTimestamp) < CACHE_TTL_MS) {
-    console.log(`Using cached retraction data (${cachedRetractions.length} records)`);
-    return cachedRetractions;
-  }
-  
-  console.log('Fetching retraction CSV from storage...');
-  
-  const { data, error } = await supabase.storage
-    .from('retraction-watch')
-    .download('retraction_watch.csv');
+  const { data, error } = await query.limit(500);
   
   if (error) {
-    console.error('Error downloading CSV:', error);
-    throw new Error('Failed to load retraction database');
+    console.error('Error querying retractions:', error);
+    return [];
   }
   
-  const csvText = await data.text();
-  console.log(`Downloaded CSV: ${(csvText.length / 1024 / 1024).toFixed(2)} MB`);
+  console.log(`Found ${data?.length || 0} potential matches from database`);
   
-  const records = parseCSV(csvText);
-  console.log(`Parsed ${records.length} retraction records`);
-  
-  // Cache the parsed data
-  cachedRetractions = records;
-  cacheTimestamp = now;
-  
-  return records;
+  // Convert database records to RetractionRecord format
+  return (data || []).map((row: any) => ({
+    record_id: row.record_id || row.id,
+    title: row.title || '',
+    subject: row.subject || '',
+    institution: row.institution || '',
+    journal: row.journal || '',
+    publisher: row.publisher || '',
+    country: row.country || '',
+    author: row.author || '',
+    urls: row.urls || '',
+    article_type: row.article_type || '',
+    retraction_date: row.retraction_date || '',
+    retraction_doi: row.retraction_doi || '',
+    retraction_pubmed_id: row.retraction_pubmed_id || '',
+    original_paper_date: row.original_paper_date || '',
+    original_paper_doi: row.original_paper_doi || '',
+    original_paper_pubmed_id: row.original_paper_pubmed_id || '',
+    retraction_nature: row.retraction_nature || '',
+    reason: row.reason || '',
+    paywalled: row.paywalled ? 'yes' : 'no',
+    notes: row.notes || '',
+  }));
 }
 
 // Normalize DOI for comparison
@@ -699,23 +617,23 @@ serve(async (req) => {
     }
 
     // ============================================
-    // RETRACTION MATCHING FROM STORAGE CSV
+    // RETRACTION MATCHING FROM DATABASE
     // ============================================
-    console.log('Loading retraction database from storage...');
+    console.log('Querying retraction database...');
     
-    let allRetractions: RetractionRecord[] = [];
+    let authorRetractions: RetractionRecord[] = [];
     try {
-      allRetractions = await getRetractionData(supabase);
+      authorRetractions = await queryRetractionsByAuthor(supabase, name);
     } catch (err) {
-      console.error('Failed to load retraction data:', err);
+      console.error('Failed to query retraction data:', err);
     }
 
     const retractionMatches: RetractionMatch[] = [];
     
-    if (allRetractions.length > 0 && !skipRetractionCheck) {
-      console.log(`Searching ${allRetractions.length} retraction records for "${name}"`);
+    if (authorRetractions.length > 0 && !skipRetractionCheck) {
+      console.log(`Processing ${authorRetractions.length} potential retraction matches for "${name}"`);
       
-      for (const retraction of allRetractions) {
+      for (const retraction of authorRetractions) {
         // Skip if not matching by name at all
         if (!authorNameMatches(name, retraction.author || '')) continue;
         
