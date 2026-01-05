@@ -2,7 +2,6 @@ import { useState } from "react";
 import ResearcherInput from "@/components/ResearcherInput";
 import ResearcherDisambiguation from "@/components/ResearcherDisambiguation";
 import RetractionMatchDisambiguation from "@/components/RetractionMatchDisambiguation";
-import AnalysisProgress from "@/components/AnalysisProgress";
 import ScoreCard from "@/components/ScoreCard";
 import MetricsGrid from "@/components/MetricsGrid";
 import PublicationTimeline from "@/components/PublicationTimeline";
@@ -225,22 +224,18 @@ const Index = () => {
         {!researcherData && batchResults.length === 0 && candidates.length === 0 && retractionMatches.length === 0 && !errorMessage ? (
           <div className="space-y-6">
             <div className="flex justify-center">
-              {isLoading ? (
-                <AnalysisProgress isLoading={isLoading} />
-              ) : (
-                <Tabs defaultValue="single" className="w-full max-w-2xl">
-                  <TabsList className="grid w-full grid-cols-2">
-                    <TabsTrigger value="single">Single Analysis</TabsTrigger>
-                    <TabsTrigger value="batch">Batch Analysis</TabsTrigger>
-                  </TabsList>
-                  <TabsContent value="single">
-                    <ResearcherInput onSubmit={handleAnalyze} isLoading={isLoading} />
-                  </TabsContent>
-                  <TabsContent value="batch">
-                    <BatchAnalysisInput onSubmit={handleBatchAnalyze} isLoading={isBatchLoading} />
-                  </TabsContent>
-                </Tabs>
-              )}
+              <Tabs defaultValue="single" className="w-full max-w-2xl">
+                <TabsList className="grid w-full grid-cols-2">
+                  <TabsTrigger value="single">Single Analysis</TabsTrigger>
+                  <TabsTrigger value="batch">Batch Analysis</TabsTrigger>
+                </TabsList>
+                <TabsContent value="single">
+                  <ResearcherInput onSubmit={handleAnalyze} isLoading={isLoading} />
+                </TabsContent>
+                <TabsContent value="batch">
+                  <BatchAnalysisInput onSubmit={handleBatchAnalyze} isLoading={isBatchLoading} />
+                </TabsContent>
+              </Tabs>
             </div>
           </div>
         ) : batchResults.length > 0 ? (
