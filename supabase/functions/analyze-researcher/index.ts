@@ -66,20 +66,28 @@ const EXTREME_RATE = 40;
 async function queryRetractionsByAuthor(supabase: any, authorName: string): Promise<RetractionRecord[]> {
   console.log(`Querying retractions database for author: ${authorName}`);
   
-  // Extract name parts for search
-  const nameParts = authorName.toLowerCase()
+  // Clean the name - remove titles, parenthetical content, and common prefixes
+  let cleanedName = authorName
+    .replace(/\([^)]*\)/g, '') // Remove parenthetical content like "(World's Top 2% Scientists...)"
+    .replace(/^(Dr\.?|Prof\.?|Professor|Mr\.?|Mrs\.?|Ms\.?)\s*/i, '') // Remove titles
+    .trim();
+  
+  console.log(`Cleaned name: ${cleanedName}`);
+  
+  // Extract name parts for search - only keep actual name words
+  const nameParts = cleanedName.toLowerCase()
     .replace(/[^a-z\s]/g, '')
-    .split(' ')
-    .filter(p => p.length > 2);
+    .split(/\s+/)
+    .filter(p => p.length > 2)
+    .filter(p => !['the', 'and', 'for', 'top', 'world', 'worlds', 'scientists'].includes(p)); // Filter common non-name words
   
   if (nameParts.length === 0) {
     console.log('No valid name parts to search');
     return [];
   }
   
-  // Build search query - search for author names containing key name parts
-  // Use the most distinctive parts (usually last name)
-  const searchTerms = nameParts.slice(0, 3); // Use up to 3 name parts
+  // Use the first two name parts (usually first and last name)
+  const searchTerms = nameParts.slice(0, 2);
   console.log(`Search terms: ${searchTerms.join(', ')}`);
   
   // Query using ilike for each term
