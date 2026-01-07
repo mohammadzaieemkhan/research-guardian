@@ -21,16 +21,20 @@ interface RetractionMatch {
     title: string;
     journal?: string;
     author?: string;
+    authors?: string[];
     institution?: string;
     country?: string;
     reason?: string;
     retractionDate?: string;
     originalPaperDoi?: string;
+    originalPaperPubmedId?: string;
     urls?: string;
+    matchLevel?: string;
   };
   confidence: number;
   matchReason: string;
   matchMethod: string;
+  matchedAuthor?: string;
 }
 
 // Publication rate thresholds (papers per year)
@@ -58,7 +62,7 @@ function fuzzyTitleMatch(title1: string, title2: string): number {
   const t2 = normalize(title2);
   
   if (t1 === t2) return 1.0;
-  if (t1.includes(t2) || t2.includes(t1)) return 0.9;
+  if (t1.includes(t2) && t2.includes(t1)) return 0.9;
   
   const words1 = new Set(t1.split(' ').filter(w => w.length > 3));
   const words2 = new Set(t2.split(' ').filter(w => w.length > 3));
@@ -68,42 +72,208 @@ function fuzzyTitleMatch(title1: string, title2: string): number {
   return union > 0 ? intersection / union : 0;
 }
 
-// Author name matching
-function authorNameMatches(researcherName: string, retractionAuthor: string): boolean {
-  if (!researcherName || !retractionAuthor) return false;
+// Lightweight string distance for name fuzziness
+function levenshtein(a: string, b: string): number {
+  if (a === b) return 0;
+  const m = a.length;
+  const n = b.length;
+  if (m === 0) return n;
+  if (n === 0) return m;
   
-  const normalize = (s: string) => s.toLowerCase().replace(/[^a-z\s]/g, '').trim();
-  const researcherNorm = normalize(researcherName);
-  const retractionNorm = normalize(retractionAuthor);
+  const dp = Array.from({ length: m + 1 }, () => new Array<number>(n + 1).fill(0));
+  for (let i = 0; i <= m; i++) dp[i][0] = i;
+  for (let j = 0; j <= n; j++) dp[0][j] = j;
   
-  const researcherParts = researcherNorm.split(' ').filter(p => p.length > 1);
-  const matchingParts = researcherParts.filter(part => retractionNorm.includes(part));
-  
-  return matchingParts.length >= 2;
+  for (let i = 1; i <= m; i++) {
+    for (let j = 1; j <= n; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      dp[i][j] = Math.min(dp[i - 1][j] + 1, dp[i][j - 1] + 1, dp[i - 1][j - 1] + cost);
+    }
+  }
+  return dp[m][n];
 }
 
-// Institution matching
+// Jaro-Winkler similarity for more accurate name matching (0-1, higher = more similar)
+function jaroWinkler(s1: string, s2: string): number {
+  if (!s1 || !s2) return 0;
+  if (s1 === s2) return 1;
+
+  const len1 = s1.length;
+  const len2 = s2.length;
+  const matchWindow = Math.floor(Math.max(len1, len2) / 2) - 1;
+
+  const s1Matches = new Array(len1).fill(false);
+  const s2Matches = new Array(len2).fill(false);
+
+  let matches = 0;
+  let transpositions = 0;
+
+  for (let i = 0; i < len1; i++) {
+    const start = Math.max(0, i - matchWindow);
+    const end = Math.min(i + matchWindow + 1, len2);
+
+    for (let j = start; j < end; j++) {
+      if (s2Matches[j] || s1[i] !== s2[j]) continue;
+
+      s1Matches[i] = true;
+      s2Matches[j] = true;
+      matches++;
+      break;
+    }
+  }
+
+  if (matches === 0) return 0;
+
+  let k = 0;
+  for (let i = 0; i < len1; i++) {
+    if (!s1Matches[i]) continue;
+    while (!s2Matches[k]) k++;
+    if (s1[i] !== s2[k]) transpositions++;
+    k++;
+  }
+
+  const jaro = (matches / len1 + matches / len2 + (matches - transpositions / 2) / matches) / 3;
+
+  // Winkler modification - bonus for common prefix
+  let prefix = 0;
+  for (let i = 0; i < Math.min(4, Math.min(len1, len2)); i++) {
+    if (s1[i] === s2[i]) prefix++;
+    else break;
+  }
+
+  return jaro + prefix * 0.1 * (1 - jaro);
+}
+
+// Soundex phonetic algorithm for name matching
+function soundex(s: string): string {
+  if (!s) return '';
+  const a = s.toUpperCase().split('');
+  const firstLetter = a[0];
+  const codes: { [key: string]: string } = {
+    A: '', E: '', I: '', O: '', U: '', H: '', W: '', Y: '',
+    B: '1', F: '1', P: '1', V: '1',
+    C: '2', G: '2', J: '2', K: '2', Q: '2', S: '2', X: '2', Z: '2',
+    D: '3', T: '3',
+    L: '4',
+    M: '5', N: '5',
+    R: '6'
+  };
+
+  let result = firstLetter;
+  let prevCode = codes[firstLetter] || '';
+
+  for (let i = 1; i < a.length && result.length < 4; i++) {
+    const code = codes[a[i]] || '';
+    if (code && code !== prevCode) {
+      result += code;
+      prevCode = code;
+    }
+  }
+
+  return (result + '000').slice(0, 4);
+}
+
+const TITLE_PATTERN = /\b(dr|mr|mrs|ms|miss|prof|professor)\.?\b/gi;
+const PAREN_CONTENT = /\([^)]*\)/g;
+
+function normalizeAscii(raw: string): string {
+  return raw
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-zA-Z\s,'-]/g, ' ')
+    .toLowerCase();
+}
+
+function sanitizeName(raw: string): string {
+  if (!raw) return '';
+  // remove parenthetical accolades / descriptors
+  let cleaned = raw.replace(PAREN_CONTENT, ' ');
+  // strip titles/honorifics
+  cleaned = cleaned.replace(TITLE_PATTERN, ' ');
+  // collapse spaces
+  cleaned = cleaned.replace(/\s+/g, ' ').trim();
+  return cleaned;
+}
+
+function parseName(raw: string) {
+  if (!raw) return null;
+  const cleaned = normalizeAscii(sanitizeName(raw)).replace(/\s+/g, ' ').trim();
+  if (!cleaned) return null;
+
+  const hasComma = cleaned.includes(',');
+  const tokens = cleaned.split(/\s+/).filter(Boolean);
+
+  if (tokens.length === 0) return null;
+
+  const first = hasComma && tokens.length > 1 ? tokens[1] : tokens[0];
+  const last = hasComma ? tokens[0] : tokens[tokens.length - 1];
+
+  return { first, last, tokens };
+}
+
+function namesRoughlyMatch(
+  a: { first: string; last: string; tokens: string[] } | null,
+  b: { first: string; last: string; tokens: string[] } | null,
+): boolean {
+  if (!a || !b) return false;
+  const lastClose = a.last === b.last || levenshtein(a.last, b.last) <= 1;
+  if (!lastClose) return false;
+
+  const firstInitial = a.first[0];
+  const firstClose =
+    a.first === b.first ||
+    levenshtein(a.first, b.first) <= 1 ||
+    Boolean(firstInitial && b.first.startsWith(firstInitial));
+
+  return firstClose;
+}
+
+// Author name matching (stricter: require close last name + close first/initial; handles multi-author fields)
+function authorNameMatches(researcherName: string, retractionAuthor: string): boolean {
+  if (!researcherName || !retractionAuthor) return false;
+
+  const researcher = parseName(researcherName);
+  if (!researcher) return false;
+
+  // Support multiple authors stored in a single field (comma/semicolon/pipe separated)
+  const candidates = retractionAuthor
+    .split(/[;|,]/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  for (const cand of candidates) {
+    const parsed = parseName(cand);
+    if (namesRoughlyMatch(researcher, parsed)) {
+      return true;
+    }
+  }
+
+  // Fallback: try the whole string if not already matched
+  const parsedWhole = parseName(retractionAuthor);
+  return namesRoughlyMatch(researcher, parsedWhole);
+}
+
+// Institution matching (slightly stricter to reduce false positives)
 function institutionMatches(affiliation: string | undefined, retractionInstitution: string | undefined): boolean {
   if (!affiliation || !retractionInstitution) return false;
-  
+
   const normalize = (s: string) => s.toLowerCase().replace(/[^a-z0-9\s]/g, '').trim();
   const aff = normalize(affiliation);
   const inst = normalize(retractionInstitution);
-  
   const keywords = inst.split(' ').filter(w => w.length > 4);
   const matchCount = keywords.filter(k => aff.includes(k)).length;
-  
-  return matchCount >= 2;
+
+  return keywords.length > 1 && matchCount >= 2;
 }
 
 // Journal matching
 function journalMatches(pubJournal: string | undefined, retractionJournal: string | undefined): boolean {
   if (!pubJournal || !retractionJournal) return false;
-  
+
   const normalize = (s: string) => s.toLowerCase().replace(/[^a-z0-9\s]/g, '').trim();
   const j1 = normalize(pubJournal);
   const j2 = normalize(retractionJournal);
-  
+
   return j1.includes(j2.slice(0, 20)) || j2.includes(j1.slice(0, 20));
 }
 
@@ -111,36 +281,35 @@ function journalMatches(pubJournal: string | undefined, retractionJournal: strin
 function getSeverityMultiplier(reason: string | undefined): number {
   if (!reason) return 1.0;
   const lowerReason = reason.toLowerCase();
-  
+
   if (lowerReason.includes('fabrication') || lowerReason.includes('falsification')) return 1.5;
   if (lowerReason.includes('plagiarism')) return 1.3;
   if (lowerReason.includes('duplicate') || lowerReason.includes('overlap')) return 1.1;
   if (lowerReason.includes('error') || lowerReason.includes('mistake')) return 0.5;
   if (lowerReason.includes('administrative') || lowerReason.includes('editorial')) return 0.3;
-  
+
   return 1.0;
 }
 
 // Determine author position penalty
 function getAuthorPositionPenalty(
-  researcherName: string, 
+  researcherName: string,
   authorField: string | undefined
 ): number {
   if (!authorField) return 15; // Default middle ground
-  
+
   const authors = authorField.split(/[,;]/).map(a => a.trim()).filter(a => a.length > 0);
   if (authors.length === 0) return 15;
-  
+
   const normalize = (s: string) => s.toLowerCase().replace(/[^a-z\s]/g, '').trim();
   const researcherNorm = normalize(researcherName);
-  
+
   for (let i = 0; i < authors.length; i++) {
     const authorNorm = normalize(authors[i]);
     const nameParts = researcherNorm.split(' ').filter(p => p.length > 1);
     const matchCount = nameParts.filter(part => authorNorm.includes(part)).length;
-    
+
     if (matchCount >= 2) {
-      // First or last author
       if (i === 0 || i === authors.length - 1) {
         return 25;
       }
@@ -148,7 +317,6 @@ function getAuthorPositionPenalty(
       return 10;
     }
   }
-  
   return 10; // Default to middle author penalty
 }
 
@@ -158,13 +326,13 @@ serve(async (req) => {
   }
 
   try {
-    const { 
-      type, 
-      value, 
-      selectedScholarId, 
-      selectedRetractionAuthor, 
+    const {
+      type,
+      value,
+      selectedScholarId,
+      selectedRetractionAuthor,
       skipRetractionCheck,
-      confirmedRetractions 
+      confirmedRetractions
     }: AnalyzeRequest = await req.json();
     
     console.log('=== Analyzing Researcher ===');
@@ -173,8 +341,8 @@ serve(async (req) => {
     const serpApiKey = Deno.env.get('SERP_API_KEY');
     if (!serpApiKey) {
       return new Response(
-        JSON.stringify({ 
-          error: true, 
+        JSON.stringify({
+          error: true,
           message: 'API configuration error. Please contact support.',
           code: 'MISSING_API_KEY'
         }),
@@ -199,8 +367,8 @@ serve(async (req) => {
 
     if (!scholarId) {
       return new Response(
-        JSON.stringify({ 
-          error: true, 
+        JSON.stringify({
+          error: true,
           message: 'Invalid input. Please provide a valid Google Scholar URL or ID.',
           code: 'INVALID_INPUT'
         }),
@@ -209,50 +377,49 @@ serve(async (req) => {
     }
 
     // Fetch author profile
-    console.log('Fetching author profile...');
+    console.log('Fetching author profile...\n');
     const authorUrl = `https://serpapi.com/search.json?engine=google_scholar_author&author_id=${scholarId}&api_key=${serpApiKey}`;
-    
+
     const authorResponse = await fetch(authorUrl);
-    
+
     if (!authorResponse.ok) {
       if (authorResponse.status === 429) {
         return new Response(
-          JSON.stringify({ 
-            error: true, 
+          JSON.stringify({
+            error: true,
             message: 'Too many requests. Please wait 2 minutes and try again.',
             code: 'RATE_LIMIT'
           }),
           { status: 429, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
         );
       }
-      
+
       return new Response(
-        JSON.stringify({ 
-          error: true, 
+        JSON.stringify({
+          error: true,
           message: 'Researcher not found. Please check the Scholar ID.',
           code: 'NOT_FOUND'
         }),
         { status: 404, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
     }
-    
+
     const authorData = await authorResponse.json();
-    
+
     if (authorData.error) {
       return new Response(
-        JSON.stringify({ 
-          error: true, 
+        JSON.stringify({
+          error: true,
           message: 'Researcher not found. Please check the Scholar ID.',
           code: 'NOT_FOUND'
         }),
         { status: 404, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
     }
-    
-    console.log('Author:', authorData.author?.name);
 
-    // Fetch ALL publications with pagination
-    console.log('Fetching publications...');
+    console.log('Author:', authorData.author?.name);
+    console.log('Fetching publications...\n');
+
     const allArticles: any[] = [];
     let start = 0;
     const pageSize = 100;
@@ -260,8 +427,9 @@ serve(async (req) => {
 
     while (hasMore) {
       const citationsUrl = `https://serpapi.com/search.json?engine=google_scholar_author&author_id=${scholarId}&view_op=list_works&start=${start}&num=${pageSize}&api_key=${serpApiKey}`;
+
       const citationsResponse = await fetch(citationsUrl);
-      
+
       if (!citationsResponse.ok) {
         if (citationsResponse.status === 429) {
           console.log('Rate limited during pagination');
@@ -269,12 +437,12 @@ serve(async (req) => {
         }
         break;
       }
-      
+
       const citationsData = await citationsResponse.json();
       const articles = citationsData.articles || [];
       allArticles.push(...articles);
 
-      console.log(`Fetched ${articles.length} articles (total: ${allArticles.length})`);
+      console.log(`Fetched ${articles.length} articles (total: ${allArticles.length})\n`);
 
       if (articles.length < pageSize) {
         hasMore = false;
@@ -287,7 +455,7 @@ serve(async (req) => {
       }
     }
 
-    console.log(`Total publications: ${allArticles.length}`);
+    console.log(`Total publications: ${allArticles.length}\n`);
 
     // Process data
     const name = authorData.author?.name || 'Unknown Researcher';
@@ -295,7 +463,7 @@ serve(async (req) => {
     const citations = authorData.cited_by?.table?.[0]?.citations?.all || 0;
     const hIndex = authorData.cited_by?.table?.[1]?.h_index?.all || 0;
     const articles = allArticles;
-    
+
     let missingDataPenalty = 0;
     const missingComponents: string[] = [];
 
@@ -304,10 +472,10 @@ serve(async (req) => {
     collaborationMap.set(name, articles.length);
     articles.forEach((article: any) => {
       if (article.authors) {
-        const authors = typeof article.authors === 'string' 
+        const authors = typeof article.authors === 'string'
           ? article.authors.split(',').map((a: string) => a.trim())
           : article.authors;
-        
+
         authors.forEach((author: string) => {
           if (author) {
             collaborationMap.set(author, (collaborationMap.get(author) || 0) + 1);
@@ -332,8 +500,8 @@ serve(async (req) => {
     const fieldMap = new Map<string, number>();
     articles.forEach((article: any) => {
       const publicationVenue = article.publication || '';
-      
-      const fieldKeywords = {
+
+      const fieldKeywords: { [key: string]: string[] } = {
         'Computer Science': ['computer', 'software', 'algorithm', 'data', 'machine learning', 'AI', 'neural', 'computing'],
         'Medicine': ['medical', 'clinical', 'patient', 'disease', 'treatment', 'health', 'medicine', 'hospital'],
         'Physics': ['physics', 'quantum', 'particle', 'energy', 'electromagnetic', 'thermodynamics'],
@@ -349,7 +517,7 @@ serve(async (req) => {
       let fieldDetected = false;
       const lowerVenue = publicationVenue.toLowerCase();
       const lowerTitle = (article.title || '').toLowerCase();
-      
+
       for (const [field, keywords] of Object.entries(fieldKeywords)) {
         if (keywords.some(keyword => lowerVenue.includes(keyword) || lowerTitle.includes(keyword))) {
           fieldMap.set(field, (fieldMap.get(field) || 0) + 1);
@@ -357,7 +525,7 @@ serve(async (req) => {
           break;
         }
       }
-      
+
       if (!fieldDetected && publicationVenue) {
         fieldMap.set('Other', (fieldMap.get('Other') || 0) + 1);
       }
@@ -379,14 +547,14 @@ serve(async (req) => {
       const journal = article.publication || 'Unknown';
       if (journal && journal !== 'Unknown') {
         const existing = journalMap.get(journal) || { count: 0, tier: 'Unknown' };
-        
+
         const citationCount = article.cited_by?.value || 0;
         let tier = 'Unknown';
         if (citationCount > 100) tier = 'Q1';
         else if (citationCount > 50) tier = 'Q2';
         else if (citationCount > 20) tier = 'Q3';
         else if (citationCount > 0) tier = 'Q4';
-        
+
         journalMap.set(journal, { count: existing.count + 1, tier });
       }
     });
@@ -398,11 +566,11 @@ serve(async (req) => {
         tier: data.tier as "Q1" | "Q2" | "Q3" | "Q4" | "Unknown",
       }))
       .sort((a, b) => b.publicationCount - a.publicationCount);
-    
+
     // Publication timeline
     const publicationsByYear: { [key: string]: number } = {};
     let totalPublications = 0;
-    
+
     articles.forEach((article: any) => {
       const year = article.year || 'Unknown';
       publicationsByYear[year] = (publicationsByYear[year] || 0) + 1;
@@ -425,12 +593,12 @@ serve(async (req) => {
     }
 
     // Citation analysis
-    const sortedArticles = [...articles].sort((a, b) => 
+    const sortedArticles = [...articles].sort((a, b) =>
       (b.cited_by?.value || 0) - (a.cited_by?.value || 0)
     );
-    
+
     const papersWithCitations = sortedArticles.filter(a => (a.cited_by?.value || 0) > 0);
-    
+
     const highestCitedPaper = sortedArticles.length > 0 ? {
       title: sortedArticles[0].title || 'Unknown Title',
       year: sortedArticles[0].year || 0,
@@ -452,7 +620,7 @@ serve(async (req) => {
       const paperYear = paper.year || currentYear - 5;
       const totalCitations = paper.citations || 0;
       const yearsSince = Math.max(1, currentYear - paperYear);
-      
+
       const trend = [];
       for (let i = 0; i <= Math.min(yearsSince, 10); i++) {
         const year = paperYear + i;
@@ -476,7 +644,7 @@ serve(async (req) => {
 
     for (const range of ranges) {
       const count = articles.filter((article: any) => {
-        const cites = article.cited_by?.value || 0;
+        const cites = article.cited_by?.value ?? 0;
         return cites >= range.min && cites <= range.max;
       }).length;
       citationDistribution.push({ range: range.label, count });
@@ -486,12 +654,12 @@ serve(async (req) => {
     const avgPublicationsPerYear = totalPublications > 0 ? totalPublications / 10 : 0;
     const recentYearsPubs = timeline.slice(-3).reduce((sum, y) => sum + y.count, 0) / 3;
     const citationsPerPaper = totalPublications > 0 ? citations / totalPublications : 0;
-    
+
     let publicationAnomalyScore = 90;
     let publicationStatus: 'good' | 'warning' | 'danger' = 'good';
     let publicationAvailable = true;
     let publicationAnomalyReason = '';
-    
+
     if (totalPublications === 0) {
       publicationAnomalyScore = 40;
       publicationStatus = 'danger';
@@ -515,15 +683,15 @@ serve(async (req) => {
         publicationStatus = 'good';
         publicationAnomalyReason = `Above average publication rate (${avgPublicationsPerYear.toFixed(1)}/year)`;
       }
-      
+
       if (recentYearsPubs > avgPublicationsPerYear * 2.5) {
         publicationAnomalyScore = Math.min(publicationAnomalyScore, 55);
         publicationStatus = publicationStatus === 'danger' ? 'danger' : 'warning';
-        publicationAnomalyReason = publicationAnomalyReason 
+        publicationAnomalyReason = publicationAnomalyReason
           ? `${publicationAnomalyReason}; Recent spike detected`
           : `Recent publication spike detected`;
       }
-      
+
       if (avgPublicationsPerYear > 20 && citationsPerPaper < 5) {
         publicationAnomalyScore = Math.max(30, publicationAnomalyScore - 20);
         publicationStatus = 'danger';
@@ -536,180 +704,523 @@ serve(async (req) => {
     // ============================================
     // RETRACTION MATCHING WITH DISAMBIGUATION
     // ============================================
-    console.log('Checking retraction database...');
-    
-    const { data: allRetractions, error: retractionsError } = await supabase
-      .from('retractions')
-      .select('*');
+
+    console.log('Checking retraction database...\n');
+
+    const buildAuthorSearch = (inputName: string) => {
+      const variants = new Set<string>();
+      const base = sanitizeName(inputName);
+      const parsed = parseName(base);
+
+      if (base) variants.add(base);
+      if (parsed) {
+        variants.add(parsed.last);
+        variants.add(`${parsed.last} ${parsed.first}`);
+        if (parsed.first?.[0]) variants.add(`${parsed.last} ${parsed.first[0]}`);
+      }
+
+      return Array.from(variants)
+        .map((v) => v.trim())
+        .filter(Boolean);
+    };
+
+    const authorFilters = buildAuthorSearch(name);
+
+    const articleDois = Array.from(
+      new Set(
+        (articles || [])
+          .map((a: any) => normalizeDOI(a.doi || a.DOI || ''))
+          .filter((d: string) => !!d),
+      ),
+    );
+
+    const articlePubmedIds = Array.from(
+      new Set(
+        (articles || [])
+          .map((a: any) => String(a.pubmedId || a.pubmed_id || '').trim())
+          .filter((p: string) => !!p),
+      ),
+    );
+
+    let allRetractions: any[] = [];
+    let retractionsError: any = null;
+
+    if (authorFilters.length === 0 && articleDois.length === 0 && articlePubmedIds.length === 0) {
+      // No plausible filters; skip retraction lookup to avoid heavy scans
+      allRetractions = [];
+    } else {
+      let retractionQuery = supabase
+        .from('retractions')
+        .select(
+          'id,title,journal,author,institution,country,reason,retraction_date,original_paper_doi,original_paper_pubmed_id,original_paper_date,subject,urls',
+        )
+        .limit(300);
+
+      const orParts: string[] = [];
+
+      if (authorFilters.length > 0) {
+        orParts.push(
+          ...authorFilters.map((v) => `author.ilike.%${v.replace(/%/g, '')}%`),
+        );
+      }
+
+      if (articleDois.length > 0) {
+        orParts.push(...articleDois.map((d) => `original_paper_doi.eq.${d}`));
+      }
+
+      if (articlePubmedIds.length > 0) {
+        orParts.push(...articlePubmedIds.map((p) => `original_paper_pubmed_id.eq.${p}`));
+      }
+
+      if (orParts.length > 0) {
+        retractionQuery = retractionQuery.or(orParts.join(','));
+      }
+
+      const { data, error } = await retractionQuery;
+      allRetractions = data || [];
+      retractionsError = error;
+    }
+
+    // Fallback: if nothing matched but we have a last name, try a lean last-name ilike query
+    if (allRetractions.length === 0) {
+      const lastName = parseName(name)?.last;
+      if (lastName) {
+        const { data: fallbackData, error: fallbackErr } = await supabase
+          .from('retractions')
+          .select(
+            'id,title,journal,author,institution,country,reason,retraction_date,original_paper_doi,original_paper_pubmed_id,original_paper_date,subject,urls',
+          )
+          .ilike('author', `%${lastName}%`)
+          .limit(120);
+
+        if (!fallbackErr && fallbackData) {
+          allRetractions = fallbackData;
+        }
+      }
+    }
 
     if (retractionsError) {
       console.error('Error querying retractions:', retractionsError);
     }
 
-    const retractionMatches: RetractionMatch[] = [];
-    
-    if (allRetractions && allRetractions.length > 0 && !skipRetractionCheck) {
-      console.log(`Searching ${allRetractions.length} retraction records`);
-      
-      for (const retraction of allRetractions) {
-        // Skip if not matching by name at all
-        if (!authorNameMatches(name, retraction.author || '')) continue;
-        
-        let confidence = 0;
-        let matchReason = '';
-        let matchMethod = '';
+    console.log(`Searching ${allRetractions.length} retraction records\n`);
 
-        // DOI match = 99% confidence
-        const doiMatch = articles.some((article: any) => 
-          article.doi && retraction.original_paper_doi && 
-          normalizeDOI(article.doi) === normalizeDOI(retraction.original_paper_doi)
-        );
-        
-        if (doiMatch) {
-          confidence = 99;
-          matchReason = 'DOI matches exactly';
-          matchMethod = 'DOI';
-        } else {
-          // Title similarity check
-          let maxTitleSim = 0;
-          for (const article of articles) {
-            if (article.title && retraction.title) {
-              const sim = fuzzyTitleMatch(article.title, retraction.title);
-              maxTitleSim = Math.max(maxTitleSim, sim);
-            }
-          }
-          
-          if (maxTitleSim > 0.85) {
-            confidence = 90;
-            matchReason = `Title similarity: ${(maxTitleSim * 100).toFixed(0)}%`;
-            matchMethod = 'Title';
-          } else if (institutionMatches(affiliation, retraction.institution)) {
-            confidence = 80;
-            matchReason = 'Author + Institution match';
-            matchMethod = 'Author+Institution';
-          } else {
-            // Check for journal match
-            const hasJournalMatch = articles.some((article: any) => 
-              journalMatches(article.publication, retraction.journal)
-            );
-            
-            if (hasJournalMatch) {
-              confidence = 75;
-              matchReason = 'Author + Journal match';
-              matchMethod = 'Author+Journal';
-            } else {
-              confidence = 50;
-              matchReason = 'Author name only';
-              matchMethod = 'Author';
-            }
-          }
+    const titleSimilarity = (a: string | null, b: string | null): number => {
+      if (!a || !b) return 0;
+      const clean = (s: string) => normalizeAscii(s).replace(/\s+/g, ' ').trim();
+      const aa = clean(a);
+      const bb = clean(b);
+      const maxLen = Math.max(aa.length, bb.length) || 1;
+      const dist = levenshtein(aa, bb);
+      return 1 - dist / maxLen;
+    };
+
+    const getYear = (v: string | null | undefined): number | null => {
+      if (!v) return null;
+      const d = new Date(v);
+      if (!isNaN(d.getTime())) return d.getFullYear();
+      const parts = v.split(/[\/\-]/).map((p) => parseInt(p.trim(), 10));
+      if (parts.length === 3) {
+        return parts[0] > 1000 ? parts[0] : parts[2];
+      }
+      return null;
+    };
+
+    const commonLastNames = new Set([
+      'smith', 'johnson', 'williams', 'brown', 'jones', 'garcia', 'miller', 'davis', 'rodriguez', 'martinez',
+      'hernandez', 'lopez', 'gonzalez', 'wilson', 'anderson', 'thomas', 'taylor', 'moore', 'jackson', 'martin',
+      'lee', 'kim', 'park', 'chen', 'wang', 'li', 'liu', 'zhang', 'kumar', 'singh', 'sharma', 'patel', 'ahmed'
+    ]);
+
+    const splitAuthors = (authorField: string | null | undefined): string[] => {
+      if (!authorField) return [];
+      return authorField.split(/[;,|]/).map((s) => s.trim()).filter(Boolean);
+    };
+
+    const authorMatchInfo = (researcherName: string, authorField: string | null | undefined) => {
+      const researcher = parseName(researcherName);
+      if (!researcher) return { full: false, last: false, lastInitial: false, matched: null as string | null };
+
+      let full = false;
+      let last = false;
+      let lastInitial = false;
+      let matched: string | null = null;
+
+      for (const cand of splitAuthors(authorField)) {
+        const parsed = parseName(cand);
+        if (!parsed) continue;
+
+        const lastMatch = parsed.last === researcher.last || levenshtein(parsed.last, researcher.last) <= 1;
+        const firstMatch = parsed.first === researcher.first || levenshtein(parsed.first, researcher.first) <= 1;
+        const initialMatch = parsed.first?.[0] === researcher.first?.[0];
+
+        if (lastMatch && firstMatch) {
+          full = true;
+          matched = cand;
+          break;
         }
 
-        if (confidence > 0) {
-          retractionMatches.push({
-            retraction: {
-              id: retraction.id,
-              title: retraction.title || 'Unknown Title',
-              journal: retraction.journal,
-              author: retraction.author,
-              institution: retraction.institution,
-              country: retraction.country,
-              reason: retraction.reason,
-              retractionDate: retraction.retraction_date,
-              originalPaperDoi: retraction.original_paper_doi,
-              urls: retraction.urls,
-            },
-            confidence,
-            matchReason,
-            matchMethod,
+        if (lastMatch && initialMatch) {
+          lastInitial = true;
+          matched = cand;
+        } else if (lastMatch) {
+          last = true;
+          matched = cand;
+        }
+      }
+
+      return { full, last, lastInitial, matched };
+    };
+
+    const subjectMatch = (subject: string | null | undefined, maybeSubject: string | null | undefined) => {
+      if (!subject || !maybeSubject) return false;
+      const a = normalizeAscii(subject).split(' ');
+      const b = normalizeAscii(maybeSubject).split(' ');
+      const overlap = a.filter((w) => w.length > 3 && b.includes(w)).length;
+      return overlap >= 1;
+    };
+
+    const matchLevelForRetraction = (retraction: any): RetractionMatch | null => {
+      const authors = splitAuthors(retraction.author);
+      const { full, last, lastInitial, matched } = authorMatchInfo(name, retraction.author);
+      const researcher = parseName(name);
+
+      // ============================================
+      // ADVANCED MULTI-SIGNAL WEIGHTED SCORING
+      // ============================================
+
+      // Signal 1: DOI match (definitive)
+      const doiMatch = articles.some((article: any) =>
+        article.doi &&
+        retraction.original_paper_doi &&
+        normalizeDOI(article.doi) === normalizeDOI(retraction.original_paper_doi)
+      );
+
+      // Signal 2: PubMed ID match (definitive)
+      const pubmedMatch = articles.some((article: any) =>
+        (article.pubmedId || article.pubmed_id) &&
+        retraction.original_paper_pubmed_id &&
+        String(article.pubmedId || article.pubmed_id).trim() ===
+        String(retraction.original_paper_pubmed_id).trim()
+      );
+
+      if (doiMatch || pubmedMatch) {
+        return {
+          retraction: {
+            id: retraction.id,
+            title: retraction.title || 'Unknown Title',
+            journal: retraction.journal,
+            author: retraction.author,
+            authors,
+            institution: retraction.institution,
+            country: retraction.country,
+            reason: retraction.reason,
+            retractionDate: retraction.retraction_date,
+            originalPaperDoi: retraction.original_paper_doi,
+            originalPaperPubmedId: retraction.original_paper_pubmed_id,
+            urls: retraction.urls,
+            matchLevel: 'Definitive',
+          },
+          confidence: 100,
+          matchReason: doiMatch ? '✓ DOI exactly matches publication' : '✓ PubMed ID exactly matches publication',
+          matchMethod: 'Definitive',
+          matchedAuthor: matched || retraction.author,
+        };
+      }
+
+      // ============================================
+      // MULTI-SIGNAL SCORING FOR NON-DEFINITIVE MATCHES
+      // ============================================
+
+      let signals: { name: string; weight: number; score: number; detail: string }[] = [];
+
+      // Signal 3: Title similarity (using fuzzy matching)
+      const titleSim = Math.max(
+        ...articles.map((article: any) => titleSimilarity(article.title || '', retraction.title || '')),
+        0
+      );
+
+      if (titleSim > 0) {
+        signals.push({
+          name: 'title',
+          weight: titleSim > 0.9 ? 30 : titleSim > 0.7 ? 20 : titleSim > 0.5 ? 10 : 5,
+          score: titleSim,
+          detail: `Title similarity: ${(titleSim * 100).toFixed(0)}%`
+        });
+      }
+
+      // Signal 4: Full name match using Jaro-Winkler
+      let bestNameScore = 0;
+      let bestNameMatch = '';
+
+      for (const authorInRetraction of authors) {
+        const parsed = parseName(authorInRetraction);
+        if (!parsed || !researcher) continue;
+
+        // Calculate composite name similarity
+        const lastNameJW = jaroWinkler(researcher.last, parsed.last);
+        const firstNameJW = jaroWinkler(researcher.first, parsed.first);
+        const lastNameSoundexMatch = soundex(researcher.last) === soundex(parsed.last);
+        const firstInitialMatch = researcher.first?.[0]?.toLowerCase() === parsed.first?.[0]?.toLowerCase();
+
+        // Composite score: weighted combination
+        let nameScore = 0;
+
+        if (lastNameJW > 0.9 && firstNameJW > 0.85) {
+          nameScore = 0.95; // Strong full name match
+        } else if (lastNameJW > 0.85 && firstInitialMatch) {
+          nameScore = 0.75; // Last name + initial match
+        } else if (lastNameJW > 0.9 && lastNameSoundexMatch) {
+          nameScore = 0.6; // Strong last name with phonetic confirmation
+        } else if (lastNameJW > 0.85) {
+          nameScore = 0.4; // Last name only
+        }
+
+        if (nameScore > bestNameScore) {
+          bestNameScore = nameScore;
+          bestNameMatch = authorInRetraction;
+        }
+      }
+
+      if (bestNameScore > 0.6) {
+        signals.push({
+          name: 'fullName',
+          weight: 25,
+          score: bestNameScore,
+          detail: `Full name match: ${(bestNameScore * 100).toFixed(0)}%`
+        });
+      } else if (bestNameScore > 0.3) {
+        signals.push({
+          name: 'lastName',
+          weight: 10,
+          score: bestNameScore,
+          detail: `Last name match: ${(bestNameScore * 100).toFixed(0)}%`
+        });
+      }
+
+      // Signal 5: Institution match
+      const instMatch = institutionMatches(affiliation, retraction.institution);
+      if (instMatch) {
+        signals.push({
+          name: 'institution',
+          weight: 20,
+          score: 1,
+          detail: `Institution matches: ${retraction.institution}`
+        });
+      }
+
+      // Signal 6: Journal match
+      const journalMatch = articles.some((article: any) =>
+        journalMatches(article.publication, retraction.journal)
+      );
+      if (journalMatch) {
+        signals.push({
+          name: 'journal',
+          weight: 15,
+          score: 1,
+          detail: `Published in same journal: ${retraction.journal}`
+        });
+      }
+
+      // Signal 7: Year match (retraction year within researcher's publication career)
+      const retractionYear = getYear(retraction.original_paper_date) ||
+        getYear(retraction.retraction_date);
+      const publicationYears = articles
+        .map((a: any) => parseInt(a.year || '0', 10))
+        .filter((y: number) => y > 1900 && y < 2100);
+
+      let yearMatch = false;
+      let yearMatchDetail = '';
+
+      if (retractionYear && publicationYears.length > 0) {
+        const minYear = Math.min(...publicationYears);
+        const maxYear = Math.max(...publicationYears);
+
+        // Year must be within career range + 2 year buffer
+        if (retractionYear >= minYear - 2 && retractionYear <= maxYear + 2) {
+          yearMatch = true;
+          yearMatchDetail = `Year ${retractionYear} within career range (${minYear}-${maxYear})`;
+
+          // Check if exact year match exists
+          const exactYearMatch = publicationYears.some((y: number) => Math.abs(y - retractionYear) <= 1);
+          signals.push({
+            name: 'year',
+            weight: exactYearMatch ? 15 : 8,
+            score: 1,
+            detail: yearMatchDetail
           });
+        }
+      }
+
+      // Signal 8: Research field/subject overlap
+      const researcherSubjects = new Set(
+        articles.flatMap((a: any) =>
+          (a.title || '').toLowerCase().split(/\s+/).filter((w: string) => w.length > 5)
+        ));
+
+      const retractionSubjectWords = (retraction.subject || '').toLowerCase().split(/\s+/).filter((w: string) => w.length > 4);
+      const fieldOverlap = retractionSubjectWords.filter((w: string) => researcherSubjects.has(w)).length;
+
+      if (fieldOverlap >= 2) {
+        signals.push({
+          name: 'field',
+          weight: 10,
+          score: Math.min(fieldOverlap / 3, 1),
+          detail: `Research field overlap: ${fieldOverlap} matched keywords`
+        });
+      }
+
+      // ============================================
+      // CALCULATE COMPOSITE CONFIDENCE SCORE
+      // ============================================
+
+      const totalWeight = signals.reduce((sum, s) => sum + s.weight, 0);
+      const weightedScore = signals.reduce((sum, s) => sum + (s.weight * s.score), 0);
+      const maxPossibleWeight = 100; // DOI would be definitive
+
+      // Normalize to 0-100 scale, with minimum requirement thresholds
+      let confidence = totalWeight > 0 ? (weightedScore / maxPossibleWeight) * 100 : 0;
+
+      // Apply penalties and bonuses
+      const lastToken = parseName(matched || retraction.author || '')?.last?.toLowerCase() || '';
+      const isCommonName = commonLastNames.has(lastToken);
+
+      // Penalty for common names without strong corroborating evidence
+      if (isCommonName && !signals.some(s => s.name === 'fullName' || s.name === 'institution')) {
+        confidence *= 0.5;
+      }
+
+      // Penalty for no year match when year is available
+      if (retractionYear && publicationYears.length > 0 && !yearMatch) {
+        confidence *= 0.6; // 40% penalty for year mismatch
+      }
+
+      // Require minimum evidence threshold
+      const hasStrongNameEvidence = signals.some(s => s.name === 'fullName' && s.score > 0.8);
+      const hasMultipleSignals = signals.length >= 2;
+
+      // MINIMUM THRESHOLD: Must have at least last name + one other signal
+      if (!hasStrongNameEvidence && !hasMultipleSignals) {
+        confidence = Math.min(confidence, 30);
+      }
+
+      // Don't return matches below 55% confidence - they're too unreliable
+      if (confidence < 55) {
+        return null;
+      }
+
+      // Cap at 98% for non-definitive matches
+      confidence = Math.min(confidence, 98);
+
+      // Determine match level based on confidence
+      let matchLevel: string;
+      if (confidence >= 90) {
+        matchLevel = 'Very High';
+      } else if (confidence >= 75) {
+        matchLevel = 'High';
+      } else if (confidence >= 60) {
+        matchLevel = 'Moderate';
+      } else {
+        matchLevel = 'Low';
+      }
+
+      // Build detailed match reason
+      const matchReasonParts = signals.map(s => s.detail);
+      const matchReason = matchReasonParts.length > 0
+        ? `Matched by: ${matchReasonParts.join(', ')}`
+        : 'Matched by: Last name similarity';
+
+      return {
+        retraction: {
+          id: retraction.id,
+          title: retraction.title || 'Unknown Title',
+          journal: retraction.journal,
+          author: retraction.author,
+          authors,
+          institution: retraction.institution,
+          country: retraction.country,
+          reason: retraction.reason,
+          retractionDate: retraction.retraction_date,
+          originalPaperDoi: retraction.original_paper_doi,
+          originalPaperPubmedId: retraction.original_paper_pubmed_id,
+          urls: retraction.urls,
+          matchLevel,
+        },
+        confidence: Math.round(confidence),
+        matchReason,
+        matchMethod: matchLevel,
+        matchedAuthor: bestNameMatch || matched || retraction.author,
+      };
+    };
+
+    const autoAccepted: RetractionMatch[] = [];
+    const disambiguationPool: RetractionMatch[] = [];
+
+    if (allRetractions && allRetractions.length > 0 && !skipRetractionCheck) {
+      for (const retraction of allRetractions) {
+        const match = matchLevelForRetraction(retraction);
+        if (!match) continue;
+
+        if (match.confidence === 100 && match.matchMethod === 'Definitive') {
+          autoAccepted.push(match);
+        } else {
+          disambiguationPool.push(match);
         }
       }
     }
 
-    // Sort by confidence descending
-    retractionMatches.sort((a, b) => b.confidence - a.confidence);
-    console.log(`Found ${retractionMatches.length} potential retraction matches`);
+    disambiguationPool.sort((a, b) => b.confidence - a.confidence);
+    const allMatches = [...autoAccepted, ...disambiguationPool];
 
-    // Check if disambiguation is needed
-    const highConfidenceMatches = retractionMatches.filter(m => m.confidence > 60);
-    const needsDisambiguation = highConfidenceMatches.length > 1 && 
-      !confirmedRetractions && 
+    console.log(`Found ${allMatches.length} potential retraction matches\n`);
+
+    // Disambiguation step: only if non-Level1 matches exist and user has not confirmed/opted out
+    const needsDisambiguation = disambiguationPool.length > 0 &&
+      !confirmedRetractions &&
       !skipRetractionCheck &&
       !selectedRetractionAuthor;
 
     if (needsDisambiguation) {
-      console.log('Disambiguation needed - returning matches for user selection');
+      console.log('Disambiguation needed - returning matches for user selection\n');
       return new Response(
         JSON.stringify({
           needsDisambiguation: true,
-          retractionMatches: retractionMatches.slice(0, 20), // Limit to top 20
+          retractionMatches: disambiguationPool.slice(0, 50),
           researcherName: name,
           scholarId,
-          totalMatches: retractionMatches.length,
+          totalMatches: disambiguationPool.length,
+          autoAccepted: autoAccepted,
         }),
         { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
     }
 
-    // Determine which retractions to use for scoring
-    let confirmedRetractionList: RetractionMatch[] = [];
-    
+    // Determine confirmed list
+    let confirmedRetractionList: RetractionMatch[] = [...autoAccepted];
+
     if (confirmedRetractions && confirmedRetractions.length > 0) {
-      // User confirmed specific retractions
-      confirmedRetractionList = retractionMatches.filter(m => 
-        confirmedRetractions.includes(m.retraction.id)
-      );
-    } else if (skipRetractionCheck) {
-      // User skipped retraction check
-      confirmedRetractionList = [];
-    } else {
-      // Use high confidence matches automatically
-      confirmedRetractionList = retractionMatches.filter(m => m.confidence >= 80);
+      const selected = allMatches.filter((m) => confirmedRetractions.includes(m.retraction.id));
+      confirmedRetractionList = [...autoAccepted, ...selected];
     }
 
-    // Add keyword-based retractions from titles
-    const retractionKeywords = ['retracted', 'retraction', 'withdrawn', 'correction'];
-    const keywordRetractions = articles.filter((article: any) => {
-      const title = (article.title || '').toLowerCase();
-      return retractionKeywords.some(keyword => title.includes(keyword));
-    }).map((article: any) => ({
-      retraction: {
-        id: `keyword-${article.title?.slice(0, 20)}`,
-        title: article.title || 'Unknown',
-        journal: article.publication,
-      },
-      confidence: 70,
-      matchReason: 'Retraction keyword in title',
-      matchMethod: 'Keyword',
-    }));
-
-    // Merge and dedupe
     const allConfirmedRetractions = [...confirmedRetractionList];
-    for (const kr of keywordRetractions) {
-      const alreadyExists = allConfirmedRetractions.some(r => 
-        r.retraction.title.toLowerCase().slice(0, 30) === kr.retraction.title.toLowerCase().slice(0, 30)
-      );
-      if (!alreadyExists) {
-        allConfirmedRetractions.push(kr);
-      }
-    }
-
     const retractions = allConfirmedRetractions.length;
     const highConfidenceRetractions = allConfirmedRetractions.filter(r => r.confidence >= 80).length;
     const needsReviewCount = allConfirmedRetractions.filter(r => r.confidence < 80 && r.confidence >= 50).length;
 
     // Build retraction timeline
     const retractionTimelineMap = new Map<number, { count: number; papers: any[] }>();
+
     allConfirmedRetractions.forEach((match) => {
-      const year = match.retraction.retractionDate 
-        ? new Date(match.retraction.retractionDate).getFullYear() 
+      const year = match.retraction.retractionDate
+        ? new Date(match.retraction.retractionDate).getFullYear()
         : currentYear;
+
       const existing = retractionTimelineMap.get(year) || { count: 0, papers: [] };
       existing.count++;
-      existing.papers.push({ 
-        title: match.retraction.title, 
-        reason: match.retraction.reason 
+      existing.papers.push({
+        title: match.retraction.title,
+        reason: match.retraction.reason
       });
       retractionTimelineMap.set(year, existing);
     });
@@ -737,34 +1248,30 @@ serve(async (req) => {
       })),
       timeline: retractionTimeline,
       highConfidenceCount: highConfidenceRetractions,
-      needsReviewCount,
+      needsReviewCount: needsReviewCount,
     };
 
-    // ============================================
-    // IMPROVED SCORING
-    // ============================================
-    
-    // Retraction score with position and severity
+    // Improved Scoring - Retraction score with position and severity
     let retractionScore = 95;
     let retractionStatus: 'good' | 'warning' | 'danger' = 'good';
     let retractionPenaltyBreakdown: string[] = [];
 
     if (retractions > 0) {
       let totalPenalty = 0;
-      
+
       for (const match of allConfirmedRetractions) {
         const positionPenalty = getAuthorPositionPenalty(name, match.retraction.author);
         const severityMultiplier = getSeverityMultiplier(match.retraction.reason);
         const confidenceFactor = match.confidence / 100;
-        
+
         const penalty = positionPenalty * severityMultiplier * confidenceFactor;
         totalPenalty += penalty;
-        
+
         retractionPenaltyBreakdown.push(
           `"${match.retraction.title?.slice(0, 40)}...": -${penalty.toFixed(1)} pts (${match.matchMethod}, ${match.confidence}% conf)`
         );
       }
-      
+
       retractionScore = Math.max(20, 95 - totalPenalty);
       retractionStatus = totalPenalty >= 50 ? 'danger' : totalPenalty >= 25 ? 'warning' : 'good';
     }
@@ -772,8 +1279,8 @@ serve(async (req) => {
     // Self-citation scoring (estimate based on collaboration network)
     let selfCitationBonus = 0;
     const authorCitations = collaborationMap.get(name) || 0;
-    const selfCitationRate = totalPublications > 0 ? (authorCitations / totalPublications) * 0.2 : 0; // Rough estimate
-    
+    const selfCitationRate = totalPublications > 0 ? (authorCitations / totalPublications) * 0.2 : 0;
+
     if (selfCitationRate < 0.20) {
       selfCitationBonus = 10;
     } else if (selfCitationRate >= 0.30 && selfCitationRate < 0.50) {
@@ -812,9 +1319,7 @@ serve(async (req) => {
         name: 'Retraction History',
         score: retractionScore,
         status: retractionStatus,
-        evidence: retractions > 0 
-          ? `${retractions} retraction(s) detected (${highConfidenceRetractions} high confidence)`
-          : 'No retractions found in Retraction Watch database',
+        evidence: retractions > 0 ? `${retractions} retraction(s) detected (${highConfidenceRetractions} high confidence)` : 'No retractions found in Retraction Watch database',
         weight: 0.40,
         available: true,
         breakdown: retractionPenaltyBreakdown,
@@ -823,9 +1328,7 @@ serve(async (req) => {
         name: 'Publication Behavior',
         score: publicationAnomalyScore,
         status: publicationStatus,
-        evidence: publicationAvailable 
-          ? publicationAnomalyReason || `Average ${avgPublicationsPerYear.toFixed(1)} publications/year`
-          : 'No publication data available',
+        evidence: publicationAvailable ? publicationAnomalyReason : 'No publication data available',
         weight: 0.30,
         available: publicationAvailable,
       },
@@ -833,9 +1336,7 @@ serve(async (req) => {
         name: 'Citation Quality',
         score: citationQualityScore,
         status: citationStatus,
-        evidence: citationAvailable
-          ? `h-index: ${hIndex}, ${citations.toLocaleString()} citations, ${citationsPerPaper.toFixed(1)}/paper${selfCitationBonus !== 0 ? ` (self-citation adj: ${selfCitationBonus > 0 ? '+' : ''}${selfCitationBonus})` : ''}`
-          : 'Insufficient citation data',
+        evidence: citationAvailable ? `h-index: ${hIndex}, ${citations.toLocaleString()} citations, ${citationsPerPaper.toFixed(1)}/paper${selfCitationBonus !== 0 ? ` (self-citation adj: ${selfCitationBonus > 0 ? '+' : ''}${selfCitationBonus})` : ''}` : 'Insufficient citation data',
         weight: 0.30,
         available: citationAvailable,
       },
@@ -843,7 +1344,6 @@ serve(async (req) => {
 
     let totalWeight = 0;
     let weightedScore = 0;
-    
     criteria.forEach(criterion => {
       if (criterion.available) {
         weightedScore += criterion.score * criterion.weight;
@@ -854,7 +1354,7 @@ serve(async (req) => {
     let overallScore = totalWeight > 0 ? Math.round(weightedScore / totalWeight) : 40;
     overallScore = Math.max(0, overallScore - missingDataPenalty);
 
-    let scoreCategory: 'green' | 'yellow' | 'red';
+    let scoreCategory: 'green' | 'yellow' | 'red' = 'green';
     if (overallScore >= 75) scoreCategory = 'green';
     else if (overallScore >= 50) scoreCategory = 'yellow';
     else scoreCategory = 'red';
@@ -862,7 +1362,7 @@ serve(async (req) => {
     // Build scoring explanation
     let scoringExplanation = `Research Integrity Score: ${overallScore}/100 (${scoreCategory.toUpperCase()})\n\n`;
     scoringExplanation += `Score Breakdown:\n\n`;
-    
+
     criteria.forEach(criterion => {
       const contribution = (criterion.score * criterion.weight).toFixed(1);
       scoringExplanation += `• ${criterion.name} (${(criterion.weight * 100).toFixed(0)}% weight): ${criterion.score}/100 → contributes ${contribution} pts\n`;
@@ -886,7 +1386,7 @@ serve(async (req) => {
       description: string;
       link?: string;
     }> = [];
-    
+
     if (avgPublicationsPerYear > SUSPICIOUS_RATE) {
       evidence.push({
         title: 'Unusually High Publication Rate',
@@ -919,7 +1419,7 @@ serve(async (req) => {
       evidence.push({
         title: 'High-Impact Publication',
         type: 'positive',
-        description: `"${highestCitedPaper.title}" has ${highestCitedPaper.citations} citations`,
+        description: `"${highestCitedPaper.title?.slice(0, 50)}..." has ${highestCitedPaper.citations.toLocaleString()} citations`,
         link: highestCitedPaper.link,
       });
     }
@@ -976,12 +1476,10 @@ serve(async (req) => {
   } catch (error) {
     console.error('=== Analysis Error ===');
     console.error(error);
-    
     const errorMessage = error instanceof Error ? error.message : 'Unknown error occurred';
-    
     return new Response(
-      JSON.stringify({ 
-        error: true, 
+      JSON.stringify({
+        error: true,
         message: 'An error occurred during analysis. Please try again.',
         details: errorMessage,
       }),
