@@ -949,7 +949,7 @@ serve(async (req) => {
         });
       }
 
-      // Signal 4: Full name match using Jaro-Winkler
+      // Signal 4: Full name match using Jaro-Winkler - STRICT MATCHING
       let bestNameScore = 0;
       let bestNameMatch = '';
 
@@ -957,24 +957,46 @@ serve(async (req) => {
         const parsed = parseName(authorInRetraction);
         if (!parsed || !researcher) continue;
 
-        // Calculate composite name similarity
-        const lastNameJW = jaroWinkler(researcher.last, parsed.last);
-        const firstNameJW = jaroWinkler(researcher.first, parsed.first);
-        const lastNameSoundexMatch = soundex(researcher.last) === soundex(parsed.last);
-        const firstInitialMatch = researcher.first?.[0]?.toLowerCase() === parsed.first?.[0]?.toLowerCase();
+        // Normalize names for comparison
+        const researcherLastNorm = researcher.last.toLowerCase().trim();
+        const parsedLastNorm = parsed.last.toLowerCase().trim();
+        const researcherFirstNorm = researcher.first.toLowerCase().trim();
+        const parsedFirstNorm = parsed.first.toLowerCase().trim();
 
-        // Composite score: weighted combination
+        // Calculate name similarity
+        const lastNameJW = jaroWinkler(researcherLastNorm, parsedLastNorm);
+        const firstNameJW = jaroWinkler(researcherFirstNorm, parsedFirstNorm);
+        const lastNameSoundexMatch = soundex(researcher.last) === soundex(parsed.last);
+        const firstInitialMatch = researcherFirstNorm[0] === parsedFirstNorm[0];
+
+        // Check for EXACT last name match (case-insensitive)
+        const exactLastNameMatch = researcherLastNorm === parsedLastNorm;
+        const exactFirstNameMatch = researcherFirstNorm === parsedFirstNorm;
+
+        // STRICT scoring - require near-exact matches
         let nameScore = 0;
 
-        if (lastNameJW > 0.9 && firstNameJW > 0.85) {
-          nameScore = 0.95; // Strong full name match
-        } else if (lastNameJW > 0.85 && firstInitialMatch) {
-          nameScore = 0.75; // Last name + initial match
-        } else if (lastNameJW > 0.9 && lastNameSoundexMatch) {
-          nameScore = 0.6; // Strong last name with phonetic confirmation
-        } else if (lastNameJW > 0.85) {
-          nameScore = 0.4; // Last name only
+        // Level 1: Exact full name match
+        if (exactLastNameMatch && exactFirstNameMatch) {
+          nameScore = 1.0; // Perfect match
         }
+        // Level 2: Exact last name + first name very similar (>0.9)
+        else if (exactLastNameMatch && firstNameJW > 0.9) {
+          nameScore = 0.95;
+        }
+        // Level 3: Exact last name + first initial match
+        else if (exactLastNameMatch && firstInitialMatch) {
+          nameScore = 0.85;
+        }
+        // Level 4: Very similar last name (>0.95) + similar first name (>0.85)
+        else if (lastNameJW > 0.95 && firstNameJW > 0.85) {
+          nameScore = 0.80;
+        }
+        // Level 5: Very similar last name (>0.95) + first initial
+        else if (lastNameJW > 0.95 && firstInitialMatch) {
+          nameScore = 0.70;
+        }
+        // Below 0.70 - not a reliable match
 
         if (nameScore > bestNameScore) {
           bestNameScore = nameScore;
@@ -982,21 +1004,22 @@ serve(async (req) => {
         }
       }
 
-      if (bestNameScore > 0.6) {
+      if (bestNameScore >= 0.85) {
         signals.push({
           name: 'fullName',
-          weight: 25,
+          weight: 35, // Increased weight for strong name matches
           score: bestNameScore,
           detail: `Full name match: ${(bestNameScore * 100).toFixed(0)}%`
         });
-      } else if (bestNameScore > 0.3) {
+      } else if (bestNameScore >= 0.70) {
         signals.push({
           name: 'lastName',
-          weight: 10,
+          weight: 20, // Lower weight for weaker matches
           score: bestNameScore,
-          detail: `Last name match: ${(bestNameScore * 100).toFixed(0)}%`
+          detail: `Name similarity: ${(bestNameScore * 100).toFixed(0)}%`
         });
       }
+      // Below 0.70 - DO NOT add to signals, too risky
 
       // Signal 5: Institution match
       const instMatch = institutionMatches(affiliation, retraction.institution);
@@ -1096,16 +1119,23 @@ serve(async (req) => {
       }
 
       // Require minimum evidence threshold
-      const hasStrongNameEvidence = signals.some(s => s.name === 'fullName' && s.score > 0.8);
+      const hasStrongNameEvidence = signals.some(s => s.name === 'fullName' && s.score >= 0.85);
+      const hasWeakNameEvidence = signals.some(s => (s.name === 'fullName' || s.name === 'lastName') && s.score >= 0.70);
       const hasMultipleSignals = signals.length >= 2;
 
-      // MINIMUM THRESHOLD: Must have at least last name + one other signal
-      if (!hasStrongNameEvidence && !hasMultipleSignals) {
-        confidence = Math.min(confidence, 30);
+      // CRITICAL: Must have at least a name match to be considered valid
+      // Institution + journal matches alone are NOT sufficient (too many false positives)
+      if (!hasStrongNameEvidence && !hasWeakNameEvidence) {
+        return null; // Reject completely if no name evidence
       }
 
-      // Don't return matches below 55% confidence - they're too unreliable
-      if (confidence < 55) {
+      // If only weak name evidence, require multiple supporting signals
+      if (!hasStrongNameEvidence && hasWeakNameEvidence && !hasMultipleSignals) {
+        confidence = Math.min(confidence, 40); // Cap at 40% for weak matches
+      }
+
+      // Don't return matches below 65% confidence - they're too unreliable
+      if (confidence < 65) {
         return null;
       }
 
