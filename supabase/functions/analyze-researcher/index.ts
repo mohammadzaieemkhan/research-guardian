@@ -73,24 +73,39 @@ function fuzzyTitleMatch(title1: string, title2: string): number {
 }
 
 // Lightweight string distance for name fuzziness
-function levenshtein(a: string, b: string): number {
+// Optimized levenshtein with early termination for threshold-based comparisons
+function levenshtein(a: string, b: string, maxDist = Infinity): number {
   if (a === b) return 0;
   const m = a.length;
   const n = b.length;
   if (m === 0) return n;
   if (n === 0) return m;
   
-  const dp = Array.from({ length: m + 1 }, () => new Array<number>(n + 1).fill(0));
-  for (let i = 0; i <= m; i++) dp[i][0] = i;
-  for (let j = 0; j <= n; j++) dp[0][j] = j;
+  // Early exit if length difference exceeds threshold
+  if (Math.abs(m - n) > maxDist) return maxDist + 1;
+  
+  // Use single array optimization for O(n) space
+  let prev = new Array(n + 1);
+  let curr = new Array(n + 1);
+  
+  for (let j = 0; j <= n; j++) prev[j] = j;
   
   for (let i = 1; i <= m; i++) {
+    curr[0] = i;
+    let minInRow = i;
+    
     for (let j = 1; j <= n; j++) {
       const cost = a[i - 1] === b[j - 1] ? 0 : 1;
-      dp[i][j] = Math.min(dp[i - 1][j] + 1, dp[i][j - 1] + 1, dp[i - 1][j - 1] + cost);
+      curr[j] = Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost);
+      minInRow = Math.min(minInRow, curr[j]);
     }
+    
+    // Early termination: if minimum in row exceeds threshold, no point continuing
+    if (minInRow > maxDist) return maxDist + 1;
+    
+    [prev, curr] = [curr, prev];
   }
-  return dp[m][n];
+  return prev[n];
 }
 
 // Jaro-Winkler similarity for more accurate name matching (0-1, higher = more similar)
@@ -216,13 +231,13 @@ function namesRoughlyMatch(
   b: { first: string; last: string; tokens: string[] } | null,
 ): boolean {
   if (!a || !b) return false;
-  const lastClose = a.last === b.last || levenshtein(a.last, b.last) <= 1;
+  const lastClose = a.last === b.last || levenshtein(a.last, b.last, 1) <= 1;
   if (!lastClose) return false;
 
   const firstInitial = a.first[0];
   const firstClose =
     a.first === b.first ||
-    levenshtein(a.first, b.first) <= 1 ||
+    levenshtein(a.first, b.first, 1) <= 1 ||
     Boolean(firstInitial && b.first.startsWith(firstInitial));
 
   return firstClose;
@@ -805,14 +820,46 @@ serve(async (req) => {
 
     console.log(`Searching ${allRetractions.length} retraction records\n`);
 
+    const normalizedArticles: Array<{
+      title: string;
+      titleWords: Set<string>;
+      doi: string;
+      pubmedId: string;
+      year: number;
+      journal: string;
+    }> = articles.slice(0, 50).map((a: any) => ({
+      title: normalizeAscii(a.title || '').replace(/\s+/g, ' ').trim(),
+      titleWords: new Set((a.title || '').toLowerCase().split(/\s+/).filter((w: string) => w.length > 3)),
+      doi: normalizeDOI(a.doi || a.DOI || ''),
+      pubmedId: String(a.pubmedId || a.pubmed_id || '').trim(),
+      year: parseInt(a.year || '0', 10),
+      journal: (a.publication || '').toLowerCase()
+    }));
+
     const titleSimilarity = (a: string | null, b: string | null): number => {
       if (!a || !b) return 0;
       const clean = (s: string) => normalizeAscii(s).replace(/\s+/g, ' ').trim();
       const aa = clean(a);
       const bb = clean(b);
+      
+      // Quick exact match check
+      if (aa === bb) return 1.0;
+      
+      // Quick word overlap for fast rejection (cheaper than levenshtein)
+      const words1 = new Set(aa.split(' ').filter(w => w.length > 3));
+      const words2 = new Set(bb.split(' ').filter(w => w.length > 3));
+      const overlap = [...words1].filter(w => words2.has(w)).length;
+      const maxWords = Math.max(words1.size, words2.size) || 1;
+      const wordSimilarity = overlap / maxWords;
+      
+      // If word overlap is very low, don't bother with expensive levenshtein
+      if (wordSimilarity < 0.3) return wordSimilarity;
+      
+      // Only compute levenshtein for promising matches
       const maxLen = Math.max(aa.length, bb.length) || 1;
-      const dist = levenshtein(aa, bb);
-      return 1 - dist / maxLen;
+      const maxDist = Math.floor(maxLen * 0.5); // Reject if more than 50% different
+      const dist = levenshtein(aa, bb, maxDist);
+      return dist > maxDist ? wordSimilarity : 1 - dist / maxLen;
     };
 
     const getYear = (v: string | null | undefined): number | null => {
@@ -850,8 +897,8 @@ serve(async (req) => {
         const parsed = parseName(cand);
         if (!parsed) continue;
 
-        const lastMatch = parsed.last === researcher.last || levenshtein(parsed.last, researcher.last) <= 1;
-        const firstMatch = parsed.first === researcher.first || levenshtein(parsed.first, researcher.first) <= 1;
+        const lastMatch = parsed.last === researcher.last || levenshtein(parsed.last, researcher.last, 1) <= 1;
+        const firstMatch = parsed.first === researcher.first || levenshtein(parsed.first, researcher.first, 1) <= 1;
         const initialMatch = parsed.first?.[0] === researcher.first?.[0];
 
         if (lastMatch && firstMatch) {
@@ -880,29 +927,27 @@ serve(async (req) => {
       return overlap >= 1;
     };
 
+    // Pre-compute researcher data ONCE outside the loop
+    const researcherParsed = parseName(name);
+    const researcherFirstNorm = researcherParsed?.first?.toLowerCase().trim() || '';
+    const researcherLastNorm = researcherParsed?.last?.toLowerCase().trim() || '';
+    const researcherLastSoundex = researcherParsed ? soundex(researcherParsed.last) : '';
+
     const matchLevelForRetraction = (retraction: any): RetractionMatch | null => {
       const authors = splitAuthors(retraction.author);
       const { full, last, lastInitial, matched } = authorMatchInfo(name, retraction.author);
-      const researcher = parseName(name);
 
       // ============================================
       // ADVANCED MULTI-SIGNAL WEIGHTED SCORING
       // ============================================
 
-      // Signal 1: DOI match (definitive)
-      const doiMatch = articles.some((article: any) =>
-        article.doi &&
-        retraction.original_paper_doi &&
-        normalizeDOI(article.doi) === normalizeDOI(retraction.original_paper_doi)
-      );
+      // Signal 1: DOI match (definitive) - use pre-computed normalized data
+      const retractionDoi = normalizeDOI(retraction.original_paper_doi || '');
+      const doiMatch = retractionDoi && normalizedArticles.some(a => a.doi && a.doi === retractionDoi);
 
       // Signal 2: PubMed ID match (definitive)
-      const pubmedMatch = articles.some((article: any) =>
-        (article.pubmedId || article.pubmed_id) &&
-        retraction.original_paper_pubmed_id &&
-        String(article.pubmedId || article.pubmed_id).trim() ===
-        String(retraction.original_paper_pubmed_id).trim()
-      );
+      const retractionPubmed = String(retraction.original_paper_pubmed_id || '').trim();
+      const pubmedMatch = retractionPubmed && normalizedArticles.some(a => a.pubmedId && a.pubmedId === retractionPubmed);
 
       if (doiMatch || pubmedMatch) {
         return {
@@ -934,11 +979,25 @@ serve(async (req) => {
 
       let signals: { name: string; weight: number; score: number; detail: string }[] = [];
 
-      // Signal 3: Title similarity (using fuzzy matching)
-      const titleSim = Math.max(
-        ...articles.map((article: any) => titleSimilarity(article.title || '', retraction.title || '')),
-        0
-      );
+      // Signal 3: Title similarity (using pre-computed normalized articles)
+      const retractionTitleNorm = normalizeAscii(retraction.title || '').replace(/\s+/g, ' ').trim();
+      let titleSim = 0;
+      
+      for (const article of normalizedArticles) {
+        if (!article.title) continue;
+        // Quick exact check first
+        if (article.title === retractionTitleNorm) {
+          titleSim = 1.0;
+          break;
+        }
+        // Word overlap for fast similarity
+        const retractionWords = new Set(retractionTitleNorm.split(' ').filter(w => w.length > 3));
+        const overlap = [...article.titleWords].filter(w => retractionWords.has(w)).length;
+        const maxWords = Math.max(article.titleWords.size, retractionWords.size) || 1;
+        const sim = overlap / maxWords;
+        if (sim > titleSim) titleSim = sim;
+        if (titleSim > 0.8) break; // Good enough, stop searching
+      }
 
       if (titleSim > 0) {
         signals.push({
@@ -955,18 +1014,16 @@ serve(async (req) => {
 
       for (const authorInRetraction of authors) {
         const parsed = parseName(authorInRetraction);
-        if (!parsed || !researcher) continue;
+        if (!parsed || !researcherParsed) continue;
 
-        // Normalize names for comparison
-        const researcherLastNorm = researcher.last.toLowerCase().trim();
+        // Use pre-computed researcher values
         const parsedLastNorm = parsed.last.toLowerCase().trim();
-        const researcherFirstNorm = researcher.first.toLowerCase().trim();
         const parsedFirstNorm = parsed.first.toLowerCase().trim();
 
         // Calculate name similarity
         const lastNameJW = jaroWinkler(researcherLastNorm, parsedLastNorm);
         const firstNameJW = jaroWinkler(researcherFirstNorm, parsedFirstNorm);
-        const lastNameSoundexMatch = soundex(researcher.last) === soundex(parsed.last);
+        const lastNameSoundexMatch = researcherLastSoundex === soundex(parsed.last);
         const firstInitialMatch = researcherFirstNorm[0] === parsedFirstNorm[0];
 
         // Check for EXACT last name match (case-insensitive)
