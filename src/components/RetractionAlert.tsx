@@ -2,7 +2,8 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { RetractionData } from "@/types/researcher";
-import { AlertTriangle, CheckCircle, ExternalLink, AlertCircle } from "lucide-react";
+import { AlertTriangle, CheckCircle, ExternalLink, AlertCircle, ShieldAlert, ShieldCheck, Sparkles } from "lucide-react";
+import { useEffect, useState } from "react";
 
 interface RetractionAlertProps {
   retractionData: RetractionData;
@@ -10,13 +11,13 @@ interface RetractionAlertProps {
 
 const getConfidenceBadge = (confidence?: string, needsReview?: boolean) => {
   if (needsReview) {
-    return <Badge variant="outline" className="text-warning border-warning">Needs Review</Badge>;
+    return <Badge variant="outline" className="text-warning border-warning/50 bg-warning/10">Needs Review</Badge>;
   }
   switch (confidence) {
     case 'high':
       return <Badge variant="destructive">High Confidence</Badge>;
     case 'medium':
-      return <Badge variant="secondary" className="bg-warning/20 text-warning-foreground">Medium</Badge>;
+      return <Badge variant="secondary" className="bg-warning/10 text-warning border-warning/30">Medium</Badge>;
     case 'low':
       return <Badge variant="outline" className="text-muted-foreground">Low Confidence</Badge>;
     default:
@@ -46,62 +47,96 @@ const getMethodLabel = (method?: string) => {
 };
 
 export default function RetractionAlert({ retractionData }: RetractionAlertProps) {
+  const [mounted, setMounted] = useState(false);
   const hasRetractions = retractionData.count > 0;
   const highConfidence = retractionData.highConfidenceCount || 0;
   const needsReview = retractionData.needsReviewCount || 0;
 
+  useEffect(() => {
+    setMounted(true);
+  }, []);
+
   return (
-    <Card className={hasRetractions ? "border-danger" : "border-success"}>
+    <Card className={`
+      relative
+      ${hasRetractions
+        ? "border-danger/40"
+        : "border-success/40"
+      }
+    `}>
       <CardHeader>
-        <CardTitle className="flex items-center gap-2">
+        <CardTitle className="flex items-center gap-3">
           {hasRetractions ? (
             <>
-              <AlertTriangle className="h-5 w-5 text-danger" />
-              <span className="text-danger">Retraction Detected</span>
+              <div className="p-2 rounded-lg bg-danger/10">
+                <ShieldAlert className="h-5 w-5 text-danger" />
+              </div>
+              <span className="text-danger font-semibold">Retraction Detected</span>
             </>
           ) : (
             <>
-              <CheckCircle className="h-5 w-5 text-success" />
-              <span className="text-success">No Retractions Found</span>
+              <div className="p-2 rounded-lg bg-success/10">
+                <ShieldCheck className="h-5 w-5 text-success" />
+              </div>
+              <span className="text-success font-semibold">No Retractions Found</span>
             </>
           )}
         </CardTitle>
       </CardHeader>
+
       <CardContent>
         {hasRetractions ? (
           <div className="space-y-4">
-            <Alert variant="destructive">
-              <AlertDescription>
-                {retractionData.count} retracted {retractionData.count === 1 ? 'publication' : 'publications'} found
-                {highConfidence > 0 && ` (${highConfidence} confirmed)`}
-                {needsReview > 0 && ` - ${needsReview} need manual verification`}.
+            <Alert variant="destructive" className="border-danger/40 bg-danger/5">
+              <AlertCircle className="h-4 w-4" />
+              <AlertDescription className="font-medium">
+                <span className="text-xl font-bold mr-2">{retractionData.count}</span>
+                retracted {retractionData.count === 1 ? 'publication' : 'publications'} found
+                {highConfidence > 0 && (
+                  <span className="text-danger"> ({highConfidence} confirmed)</span>
+                )}
+                {needsReview > 0 && (
+                  <span className="text-warning"> - {needsReview} need manual verification</span>
+                )}
+                .
               </AlertDescription>
             </Alert>
-            
+
             {needsReview > 0 && (
-              <Alert>
-                <AlertCircle className="h-4 w-4" />
+              <Alert className="border-warning/40 bg-warning/5">
+                <AlertCircle className="h-4 w-4 text-warning" />
                 <AlertDescription>
                   Some matches have lower confidence and may be false positives. Please verify these manually.
                 </AlertDescription>
               </Alert>
             )}
-            
+
             <div className="space-y-3">
               {retractionData.papers.map((paper, index) => (
-                <div key={index} className="p-3 rounded-lg bg-danger/5 border border-danger/20">
-                  <div className="flex items-start justify-between gap-2 mb-2">
-                    <p className="font-medium text-sm flex-1">{paper.title}</p>
+                <div
+                  key={index}
+                  className="p-4 rounded-lg bg-muted/50 border border-border hover:bg-muted/80 transition-colors"
+                >
+                  <div className="flex items-start justify-between gap-3 mb-3">
+                    <p className="font-medium text-sm flex-1">
+                      {paper.title}
+                    </p>
                     {getConfidenceBadge(paper.matchConfidence, paper.needsReview)}
                   </div>
                   <div className="flex flex-wrap gap-2 text-xs text-muted-foreground mb-2">
-                    <span>Year: {paper.year}</span>
+                    <Badge variant="outline">
+                      Year: {paper.year}
+                    </Badge>
                     {paper.matchMethod && (
-                      <span className="text-primary">• {getMethodLabel(paper.matchMethod)}</span>
+                      <Badge variant="outline" className="bg-primary/5 text-primary border-primary/20">
+                        {getMethodLabel(paper.matchMethod)}
+                      </Badge>
                     )}
                   </div>
                   {paper.reason && (
-                    <p className="text-sm text-danger mb-2">Reason: {paper.reason}</p>
+                    <p className="text-sm text-muted-foreground mb-2 p-2 rounded bg-muted border border-border">
+                      <strong>Reason:</strong> {paper.reason}
+                    </p>
                   )}
                   {paper.link && (
                     <a
@@ -110,7 +145,8 @@ export default function RetractionAlert({ retractionData }: RetractionAlertProps
                       rel="noopener noreferrer"
                       className="inline-flex items-center text-xs text-primary hover:underline"
                     >
-                      View Details <ExternalLink className="ml-1 h-3 w-3" />
+                      View Details
+                      <ExternalLink className="ml-1 h-3 w-3" />
                     </a>
                   )}
                 </div>
@@ -118,10 +154,14 @@ export default function RetractionAlert({ retractionData }: RetractionAlertProps
             </div>
           </div>
         ) : (
-          <p className="text-sm text-muted-foreground">
-            No retracted publications detected in the Retraction Watch database. This is a positive indicator
-            of research integrity and publication quality.
-          </p>
+          <div className="flex items-start gap-3 p-4 rounded-lg bg-success/5 border border-success/20">
+            <CheckCircle className="h-5 w-5 text-success mt-0.5" />
+            <p className="text-sm text-muted-foreground leading-relaxed">
+              No retracted publications detected in the Retraction Watch database. This is a
+              <strong className="text-success"> positive indicator</strong> of research integrity
+              and publication quality.
+            </p>
+          </div>
         )}
       </CardContent>
     </Card>

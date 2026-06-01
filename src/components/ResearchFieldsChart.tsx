@@ -45,7 +45,24 @@ export default function ResearchFieldsChart({ fields }: ResearchFieldsChartProps
               cx="50%"
               cy="50%"
               labelLine={false}
-              label={({ field, percentage }) => `${field}: ${percentage.toFixed(0)}%`}
+              label={({ field, percentage, cx, cy, midAngle, innerRadius, outerRadius }) => {
+                const RADIAN = Math.PI / 180;
+                const radius = outerRadius + 25;
+                const x = cx + radius * Math.cos(-midAngle * RADIAN);
+                const y = cy + radius * Math.sin(-midAngle * RADIAN);
+                return (
+                  <text
+                    x={x}
+                    y={y}
+                    fill="hsl(var(--foreground))"
+                    textAnchor={x > cx ? 'start' : 'end'}
+                    dominantBaseline="central"
+                    fontSize={12}
+                  >
+                    {`${field}: ${percentage.toFixed(0)}%`}
+                  </text>
+                );
+              }}
               outerRadius={80}
               fill="hsl(var(--primary))"
               dataKey="count"
@@ -59,13 +76,27 @@ export default function ResearchFieldsChart({ fields }: ResearchFieldsChartProps
                 backgroundColor: "hsl(var(--card))",
                 border: "1px solid hsl(var(--border))",
                 borderRadius: "var(--radius)",
+                color: "hsl(var(--foreground))",
+              }}
+              labelStyle={{
+                color: "hsl(var(--foreground))",
+              }}
+              itemStyle={{
+                color: "hsl(var(--foreground))",
               }}
               formatter={(value: number, name: string, props: any) => [
                 `${value} papers (${props.payload.percentage.toFixed(1)}%)`,
                 props.payload.field,
               ]}
             />
-            <Legend />
+            <Legend
+              wrapperStyle={{
+                color: "hsl(var(--foreground))",
+              }}
+              formatter={(value, entry, index) => (
+                <span style={{ color: "hsl(var(--foreground))" }}>{fields[index]?.field || value}</span>
+              )}
+            />
           </PieChart>
         </ResponsiveContainer>
 

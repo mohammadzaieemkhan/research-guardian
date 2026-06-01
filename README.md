@@ -90,6 +90,6 @@ This project can be deployed to any static hosting service (Vercel, Netlify, etc
 2. Deploy the `dist` folder.
 3. Ensure your Supabase project is set up and the `analyze-researcher` function is deployed with the `SERP_API_KEY` secret set.
 
-## License
 
-[MIT](LICENSE)
+
+

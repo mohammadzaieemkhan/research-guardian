@@ -1,25 +1,14 @@
-import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import Papa from "https://esm.sh/papaparse@5.4.1";
-
-declare const EdgeRuntime: {
-  waitUntil(promise: Promise<unknown>): void;
-};
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
 };
 
-const GITLAB_PROJECT = 'crossref/retraction-watch-data';
-const GITLAB_BRANCH = 'main';
-const GITLAB_FILE_PATH = 'retraction_watch.csv';
-
-// CSV download URL (this file exists in the repo)
-const GITLAB_CSV_URL = `https://gitlab.com/${GITLAB_PROJECT}/-/raw/${GITLAB_BRANCH}/${GITLAB_FILE_PATH}`;
-
-// GitLab API URL to fetch latest commit SHA for the file (used as the "version" for incremental sync)
-const GITLAB_COMMITS_API_URL = `https://gitlab.com/api/v4/projects/${encodeURIComponent(GITLAB_PROJECT)}/repository/commits?path=${encodeURIComponent(GITLAB_FILE_PATH)}&ref_name=${encodeURIComponent(GITLAB_BRANCH)}&per_page=1`;
+const STORAGE_BUCKET = 'retraction-watch';
+const STORAGE_OBJECT = 'retraction_watch.csv';
+const SOURCE_URL = `storage://${STORAGE_BUCKET}/${STORAGE_OBJECT}`;
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -27,6 +16,7 @@ async function performSync(runId: string, forceFullSync: boolean) {
   const supabaseUrl = Deno.env.get('SUPABASE_URL')!;
   const supabaseKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
   const supabase = createClient(supabaseUrl, supabaseKey);
+  const storage = supabase.storage.from(STORAGE_BUCKET);
 
   const updateProgress = async (updates: Record<string, unknown>) => {
     await supabase.from('retraction_sync_runs').update(updates).eq('id', runId);
@@ -40,35 +30,24 @@ async function performSync(runId: string, forceFullSync: boolean) {
   try {
     console.log(`[${runId}] Starting sync (forceFullSync=${forceFullSync})...`);
 
-    // GitLab raw URLs can behave inconsistently for metadata requests.
-    // Instead, use the GitLab API to get the latest commit SHA for this file.
-    // That SHA is a stable "version" we can store to skip re-sync when nothing changed.
-    const commitRes = await fetch(GITLAB_COMMITS_API_URL, {
-      headers: { Accept: 'application/json' },
-    });
-
-    if (!commitRes.ok) {
-      return fail(`Commit metadata request failed: ${commitRes.status}`);
+    // Look up object metadata to support incremental sync
+    const { data: files, error: listErr } = await storage.list('', { search: STORAGE_OBJECT, limit: 1 });
+    if (listErr) {
+      return fail(`Failed to list storage object: ${listErr.message}`);
     }
-
-    const commits = (await commitRes.json()) as Array<{
-      id?: string;
-      committed_date?: string;
-      created_at?: string;
-    }>;
-
-    const remoteCommit = commits?.[0]?.id ?? null;
-    const remoteCommitDate = commits?.[0]?.committed_date ?? commits?.[0]?.created_at ?? null;
-
-    if (!remoteCommit) {
-      return fail('Commit metadata missing for CSV file');
+    const file = files?.find((f) => f.name === STORAGE_OBJECT);
+    if (!file) {
+      return fail(`Storage object not found: ${STORAGE_OBJECT}`);
     }
+    const remoteCommit = file.updated_at ?? file.id ?? null;
+    const remoteCommitDate = file.updated_at ?? null;
+    const remoteSize = (file as { size?: number }).size ?? null;
 
     // Fetch last known state
     const { data: state } = await supabase
       .from('retraction_source_state')
       .select('*')
-      .eq('source_url', GITLAB_CSV_URL)
+      .eq('source_url', SOURCE_URL)
       .maybeSingle();
 
     const unchanged = !forceFullSync && state?.etag === remoteCommit;
@@ -85,14 +64,16 @@ async function performSync(runId: string, forceFullSync: boolean) {
       return;
     }
 
-    console.log(`[${runId}] Downloading CSV from GitLab...`);
-    const csvRes = await fetch(GITLAB_CSV_URL);
-    if (!csvRes.ok) {
-      return fail(`Failed to fetch CSV: ${csvRes.status}`);
+    console.log(`[${runId}] Downloading CSV from storage (${STORAGE_BUCKET}/${STORAGE_OBJECT})...`);
+    const { data: blob, error: downloadErr } = await storage.download(STORAGE_OBJECT);
+    if (downloadErr || !blob) {
+      return fail(`Failed to download CSV: ${downloadErr?.message ?? 'unknown error'}`);
     }
 
-    const csvText = await csvRes.text();
-    console.log(`[${runId}] CSV downloaded (${(csvText.length / 1024 / 1024).toFixed(2)} MB). Parsing...`);
+    const csvText = await blob.text();
+    console.log(
+      `[${runId}] CSV downloaded (${(csvText.length / 1024 / 1024).toFixed(2)} MB, reported size ${remoteSize ?? 'n/a'} bytes). Parsing...`,
+    );
 
     const parsed = Papa.parse<Record<string, string | undefined>>(csvText, {
       header: true,
@@ -158,10 +139,10 @@ async function performSync(runId: string, forceFullSync: boolean) {
     // Save source state for next time (store commit SHA as "etag")
     await supabase.from('retraction_source_state').upsert(
       {
-        source_url: GITLAB_CSV_URL,
+        source_url: SOURCE_URL,
         etag: remoteCommit,
         last_modified: remoteCommitDate,
-        content_length: null,
+        content_length: remoteSize,
         updated_at: new Date().toISOString(),
       },
       { onConflict: 'source_url' },
@@ -179,7 +160,9 @@ async function performSync(runId: string, forceFullSync: boolean) {
   }
 }
 
-serve(async (req) => {
+Deno.serve(async (req, info) => {
+  const waitUntil = (info as { context?: { waitUntil?: (p: Promise<unknown>) => void } })?.context?.waitUntil;
+
   if (req.method === 'OPTIONS') {
     return new Response(null, { headers: corsHeaders });
   }
@@ -246,7 +229,13 @@ serve(async (req) => {
     const { error: insertErr } = await supabase.from('retraction_sync_runs').insert({ id: newRunId, status: 'running' });
     if (insertErr) throw new Error(`Failed to create run: ${insertErr.message}`);
 
-    EdgeRuntime.waitUntil(performSync(newRunId, forceFullSync));
+    if (waitUntil) {
+      // Background the long-running sync when supported (Edge runtime)
+      waitUntil(performSync(newRunId, forceFullSync));
+    } else {
+      // Fallback for environments without waitUntil (will block request)
+      await performSync(newRunId, forceFullSync);
+    }
 
     return new Response(
       JSON.stringify({ success: true, message: 'Sync started', runId: newRunId }),

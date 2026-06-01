@@ -1,5 +1,5 @@
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { ExternalLink, AlertCircle, AlertTriangle, CheckCircle } from "lucide-react";
+import { ExternalLink, AlertCircle, AlertTriangle, CheckCircle, BarChart2, Award } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 
 interface Evidence {
@@ -11,9 +11,19 @@ interface Evidence {
 
 interface EvidenceListProps {
   evidence: Evidence[];
+  citationQuality?: {
+    score: number;
+    label: string;
+    note?: string;
+  };
+  hIndex?: number;
 }
 
 export default function EvidenceList({ evidence }: EvidenceListProps) {
+  const showCitation = (arguments[0] as EvidenceListProps).citationQuality !== undefined;
+  const showHIndex = (arguments[0] as EvidenceListProps).hIndex !== undefined;
+  const props = arguments[0] as EvidenceListProps;
+
   const getIcon = (type: string) => {
     switch (type) {
       case "concern":
@@ -46,6 +56,41 @@ export default function EvidenceList({ evidence }: EvidenceListProps) {
         <CardTitle>Evidence & Key Findings</CardTitle>
       </CardHeader>
       <CardContent className="space-y-4">
+        {showCitation && props.citationQuality && (
+          <div className="flex gap-3 p-3 rounded-lg border bg-slate-50 items-center justify-between">
+            <div className="flex items-start gap-3">
+              <BarChart2 className="h-5 w-5 text-primary mt-0.5" />
+              <div className="space-y-1">
+                <div className="text-sm font-semibold">Citation quality</div>
+                <div className="text-sm text-muted-foreground">
+                  {props.citationQuality.label}
+                  {props.citationQuality.note ? ` — ${props.citationQuality.note}` : ""}
+                </div>
+              </div>
+            </div>
+            <Badge variant="secondary" className="text-base font-semibold">
+              {props.citationQuality.score.toFixed ? props.citationQuality.score.toFixed(1) : props.citationQuality.score}
+            </Badge>
+          </div>
+        )}
+
+        {showHIndex && props.hIndex !== undefined && (
+          <div className="flex gap-3 p-3 rounded-lg border bg-slate-50 items-center justify-between">
+            <div className="flex items-start gap-3">
+              <Award className="h-5 w-5 text-primary mt-0.5" />
+              <div className="space-y-1">
+                <div className="text-sm font-semibold">h-index</div>
+                <div className="text-sm text-muted-foreground">
+                  The h-index summarizes cumulative citation impact.
+                </div>
+              </div>
+            </div>
+            <Badge variant="secondary" className="text-base font-semibold">
+              {props.hIndex}
+            </Badge>
+          </div>
+        )}
+
         {evidence.map((item, index) => (
           <div key={index} className="flex gap-3 p-3 rounded-lg border bg-card">
             <div className="flex-shrink-0 mt-0.5">{getIcon(item.type)}</div>
