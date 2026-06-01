@@ -30,7 +30,7 @@ const pool = new Pool({
   max: 10,
 });
 
-const csvPath = process.env.RETRACTION_CSV_PATH || 'C:\\Users\\Mohammad Zaieem Khan\\Music\\RIS\\retraction_watch.csv';
+const csvPath = process.env.RETRACTION_CSV_PATH || 'retraction_watch.csv';
 
 function parseDate(v: string | null): string | null {
   if (!v) return null;

@@ -39,7 +39,7 @@ Migrated to run **completely locally and securely**, this application connects a
 
    # Local Retraction Watch Dataset CSV File Path
    # Points directly to the local location of your retraction_watch.csv dataset file
-   RETRACTION_CSV_PATH=C:\Users\Mohammad Zaieem Khan\Music\RIS\retraction_watch.csv
+   RETRACTION_CSV_PATH=C:\path\to\your\retraction_watch.csv
    ```
 2. Save the file. The `.env` file is excluded from Git commits for security.
 
@@ -64,7 +64,7 @@ Once completed, you can open **pgAdmin 4** to see:
 ### 4. Direct CSV Database Import (Retraction Watch Data)
 To import and connect the **Retraction Watch CSV database** file directly from your local filesystem into the PostgreSQL instance:
 
-1. Put the CSV file at the path configured in your `.env` (e.g., `C:\Users\Mohammad Zaieem Khan\Music\RIS\retraction_watch.csv`).
+1. Put the CSV file at the path configured in your `.env` (e.g., `C:\path\to\your\retraction_watch.csv`).
 2. Run the high-speed batch importer command in your terminal:
    ```sh
    npm run db:load-csv
