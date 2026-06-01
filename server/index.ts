@@ -1364,19 +1364,28 @@ app.post('/api/sync-retraction-database', async (req, res) => {
     // Run processing asynchronously so request returns immediately
     setTimeout(async () => {
       try {
-        console.log(`[Sync API] Commencing async GitLab dataset download: https://gitlab.com/crossref/retraction-watch-data/-/raw/main/retraction_watch.csv...`);
+        const localCsvPath = process.env.RETRACTION_CSV_PATH || "C:\\Users\\Mohammad Zaieem Khan\\Music\\RIS\\retraction_watch.csv";
+        const isLocal = fs.existsSync(localCsvPath);
         
-        await pool.query("UPDATE retraction_sync_runs SET error_message = 'Downloading dataset from GitLab...' WHERE id = $1", [newRunId]);
-        
-        const csvResponse = await fetch('https://gitlab.com/crossref/retraction-watch-data/-/raw/main/retraction_watch.csv');
-        if (!csvResponse.ok) {
-          throw new Error(`Failed to download CSV from GitLab: HTTP ${csvResponse.status} ${csvResponse.statusText}`);
+        let csvContent = '';
+        if (isLocal) {
+          console.log(`[Sync API] Reading local retraction watch database CSV file directly from: ${localCsvPath}...`);
+          await pool.query("UPDATE retraction_sync_runs SET error_message = 'Reading local CSV dataset...' WHERE id = $1", [newRunId]);
+          csvContent = fs.readFileSync(localCsvPath, 'utf-8');
+          console.log(`[Sync API] Dataset read successfully (${(csvContent.length / 1024 / 1024).toFixed(2)} MB). Starting parse...`);
+        } else {
+          console.log(`[Sync API] Local CSV file not found at ${localCsvPath}. Commencing async GitLab dataset download: https://gitlab.com/crossref/retraction-watch-data/-/raw/main/retraction_watch.csv...`);
+          await pool.query("UPDATE retraction_sync_runs SET error_message = 'Downloading dataset from GitLab...' WHERE id = $1", [newRunId]);
+          
+          const csvResponse = await fetch('https://gitlab.com/crossref/retraction-watch-data/-/raw/main/retraction_watch.csv');
+          if (!csvResponse.ok) {
+            throw new Error(`Failed to download CSV from GitLab: HTTP ${csvResponse.status} ${csvResponse.statusText}`);
+          }
+          csvContent = await csvResponse.text();
+          console.log(`[Sync API] Dataset downloaded successfully (${(csvContent.length / 1024 / 1024).toFixed(2)} MB). Starting parse...`);
         }
 
-        const csvContent = await csvResponse.text();
-        console.log(`[Sync API] Dataset downloaded (${(csvContent.length / 1024 / 1024).toFixed(2)} MB). Starting parse...`);
-
-        await pool.query("UPDATE retraction_sync_runs SET error_message = 'Parsing downloaded records...' WHERE id = $1", [newRunId]);
+        await pool.query("UPDATE retraction_sync_runs SET error_message = 'Parsing records...' WHERE id = $1", [newRunId]);
 
         const parsed = Papa.parse<Record<string, string>>(csvContent, {
           header: true,
