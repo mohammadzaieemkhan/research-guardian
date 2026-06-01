@@ -291,6 +291,15 @@ app.post('/api/analyze-researcher', async (req, res) => {
 
     // 1. Fetch Author Profile from SerpAPI
     console.log(`[SerpAPI] Fetching profile for ID: ${scholarId}...`);
+    
+    if (serpApiKey === 'YOUR_SERP_API_KEY' || !serpApiKey.trim()) {
+      return res.status(403).json({
+        error: true,
+        message: 'Your Google Scholar API key (SerpAPI) is currently configured as a placeholder. Please open your local .env file, sign up at serpapi.com, and paste your active key into the SERP_API_KEY field.',
+        code: 'INVALID_API_KEY'
+      });
+    }
+
     const authorUrl = `https://serpapi.com/search.json?engine=google_scholar_author&author_id=${scholarId}&api_key=${serpApiKey}`;
     const authorResponse = await fetch(authorUrl);
 
@@ -302,6 +311,13 @@ app.post('/api/analyze-researcher', async (req, res) => {
           code: 'RATE_LIMIT'
         });
       }
+      if (authorResponse.status === 401 || authorResponse.status === 403) {
+        return res.status(403).json({
+          error: true,
+          message: 'Your Google Scholar API key (SerpAPI) is invalid or inactive. Please verify the SERP_API_KEY in your local .env file.',
+          code: 'INVALID_API_KEY'
+        });
+      }
       return res.status(404).json({
         error: true,
         message: 'Researcher profile not found on Google Scholar. Verify the URL or ID.',
@@ -311,9 +327,17 @@ app.post('/api/analyze-researcher', async (req, res) => {
 
     const authorData: any = await authorResponse.json();
     if (authorData.error) {
+      const errMsg = String(authorData.error).toLowerCase();
+      if (errMsg.includes('api key') || errMsg.includes('invalid key') || errMsg.includes('unauthorized')) {
+        return res.status(403).json({
+          error: true,
+          message: 'Your Google Scholar API key (SerpAPI) is invalid or inactive. Please verify the SERP_API_KEY in your local .env file.',
+          code: 'INVALID_API_KEY'
+        });
+      }
       return res.status(404).json({
         error: true,
-        message: 'Google Scholar profile not found.',
+        message: `Google Scholar profile lookup failed: ${authorData.error}`,
         code: 'NOT_FOUND'
       });
     }
