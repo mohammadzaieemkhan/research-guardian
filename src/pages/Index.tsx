@@ -18,6 +18,7 @@ import BatchAnalysisInput from "@/components/BatchAnalysisInput";
 import BatchComparison from "@/components/BatchComparison";
 import { ResearcherData, ResearcherCandidate } from "@/types/researcher";
 import { supabase } from "@/integrations/supabase/client";
+import DatabaseSyncButton from "@/components/DatabaseSyncButton";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { FileDown, ArrowLeft, RefreshCw, Sparkles, Shield, Moon, Sun, Monitor, AlertTriangle } from "lucide-react";
@@ -595,12 +596,15 @@ const Index = () => {
             {/* Input Section - Clean */}
             <div className="flex justify-center">
               <Tabs defaultValue="single" className="w-full max-w-2xl">
-                <TabsList className="grid w-full grid-cols-2 bg-card border border-border">
+                <TabsList className="grid w-full grid-cols-3 bg-card border border-border">
                   <TabsTrigger value="single" className="data-[state=active]:bg-primary data-[state=active]:text-primary-foreground">
                     Single Analysis
                   </TabsTrigger>
                   <TabsTrigger value="batch" className="data-[state=active]:bg-primary data-[state=active]:text-primary-foreground">
                     Batch Analysis
+                  </TabsTrigger>
+                  <TabsTrigger value="sync" className="data-[state=active]:bg-primary data-[state=active]:text-primary-foreground">
+                    Sync Database
                   </TabsTrigger>
                 </TabsList>
                 <TabsContent value="single">
@@ -608,6 +612,11 @@ const Index = () => {
                 </TabsContent>
                 <TabsContent value="batch">
                   <BatchAnalysisInput onSubmit={handleBatchAnalyze} isLoading={isBatchLoading} />
+                </TabsContent>
+                <TabsContent value="sync">
+                  <div className="flex justify-center mt-2">
+                    <DatabaseSyncButton />
+                  </div>
                 </TabsContent>
               </Tabs>
             </div>
