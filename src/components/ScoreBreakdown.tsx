@@ -1,8 +1,6 @@
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Progress } from "@/components/ui/progress";
 import { Badge } from "@/components/ui/badge";
-import { useEffect, useState } from "react";
-import { BarChart3, TrendingUp, AlertTriangle, CheckCircle } from "lucide-react";
+import { BarChart3, CheckCircle, AlertTriangle } from "lucide-react";
 
 interface ScoreBreakdownProps {
   criteria: Array<{
@@ -15,211 +13,93 @@ interface ScoreBreakdownProps {
   }>;
 }
 
+const STATUS_CONFIG = {
+  good: {
+    barClass: "bg-success",
+    textClass: "text-success",
+    badgeClass: "text-success border-success/40 bg-success/8",
+    Icon: CheckCircle,
+  },
+  warning: {
+    barClass: "bg-warning",
+    textClass: "text-warning",
+    badgeClass: "text-warning border-warning/40 bg-warning/8",
+    Icon: AlertTriangle,
+  },
+  danger: {
+    barClass: "bg-danger",
+    textClass: "text-danger",
+    badgeClass: "text-danger border-danger/40 bg-danger/8",
+    Icon: AlertTriangle,
+  },
+};
+
 export default function ScoreBreakdown({ criteria }: ScoreBreakdownProps) {
-  const [mounted, setMounted] = useState(false);
-  const [animatedScores, setAnimatedScores] = useState<number[]>([]);
-
-  useEffect(() => {
-    setMounted(true);
-    // Initialize with zeros
-    setAnimatedScores(criteria.map(() => 0));
-    
-    // Animate each score sequentially
-    const timeouts: NodeJS.Timeout[] = [];
-    criteria.forEach((criterion, index) => {
-      const timeout = setTimeout(() => {
-        setAnimatedScores(prev => {
-          const newScores = [...prev];
-          newScores[index] = criterion.score;
-          return newScores;
-        });
-      }, 200 + index * 150);
-      timeouts.push(timeout);
-    });
-
-    return () => timeouts.forEach(t => clearTimeout(t));
-  }, [criteria]);
-
-  const getStatusColor = (status: string) => {
-    switch (status) {
-      case "good":
-        return "bg-success";
-      case "warning":
-        return "bg-warning";
-      case "danger":
-        return "bg-danger";
-      default:
-        return "bg-muted";
-    }
-  };
-
-  const getStatusBadge = (status: string) => {
-    switch (status) {
-      case "good":
-        return "text-success border-success bg-success/10";
-      case "warning":
-        return "text-warning border-warning bg-warning/10";
-      case "danger":
-        return "text-danger border-danger bg-danger/10";
-      default:
-        return "";
-    }
-  };
-
-  const getStatusIcon = (status: string) => {
-    switch (status) {
-      case "good":
-        return CheckCircle;
-      case "warning":
-        return AlertTriangle;
-      case "danger":
-        return AlertTriangle;
-      default:
-        return TrendingUp;
-    }
-  };
-
-  const getStatusGlow = (status: string) => {
-    switch (status) {
-      case "good":
-        return "shadow-[0_0_15px_rgba(34,197,94,0.3)]";
-      case "warning":
-        return "shadow-[0_0_15px_rgba(234,179,8,0.3)]";
-      case "danger":
-        return "shadow-[0_0_15px_rgba(239,68,68,0.4)]";
-      default:
-        return "";
-    }
-  };
+  const weightedAvg = Math.round(
+    criteria.reduce((acc, c) => acc + c.score * c.weight, 0) /
+    criteria.reduce((acc, c) => acc + c.weight, 0)
+  );
 
   return (
-    <Card className={`
-      relative overflow-hidden
-      bg-card/80 backdrop-blur-sm
-      border-border/50
-      ${mounted ? 'animate-slide-up-fade' : 'opacity-0'}
-    `}>
-      {/* Background Pattern */}
-      <div className="absolute inset-0 opacity-5 pointer-events-none">
-        <div 
-          className="absolute inset-0"
-          style={{
-            backgroundImage: `radial-gradient(circle at 2px 2px, hsl(var(--primary)) 1px, transparent 0)`,
-            backgroundSize: '24px 24px',
-          }}
-        />
-      </div>
-
-      <CardHeader className="relative z-10">
-        <CardTitle className="flex items-center gap-2">
-          <div className="p-2 rounded-lg bg-primary/10 animate-bounce-subtle">
-            <BarChart3 className="h-5 w-5 text-primary" />
-          </div>
-          <span className="text-gradient">Score Breakdown</span>
+    <Card>
+      <CardHeader className="pb-3">
+        <CardTitle className="flex items-center gap-2 text-base font-semibold">
+          <BarChart3 className="h-4 w-4 text-muted-foreground" />
+          Score Breakdown
         </CardTitle>
       </CardHeader>
 
-      <CardContent className="space-y-6 relative z-10">
-        {criteria.map((criterion, index) => {
-          const StatusIcon = getStatusIcon(criterion.status);
-          const animatedScore = animatedScores[index] ?? 0;
-          
+      <CardContent className="space-y-4">
+        {criteria.map((criterion) => {
+          const cfg = STATUS_CONFIG[criterion.status];
+          const StatusIcon = cfg.Icon;
+
           return (
-            <div 
-              key={criterion.name} 
-              className={`
-                space-y-3 p-4 rounded-lg 
-                bg-background/30 backdrop-blur-sm
-                border border-border/30
-                transition-all duration-500 ease-out
-                hover:border-border/60 hover:bg-background/50
-                card-hover-glow group
-                ${mounted ? 'animate-slide-right-fade' : 'opacity-0'}
-              `}
-              style={{ animationDelay: `${index * 0.1}s` }}
-            >
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-3">
-                  <div className={`
-                    p-1.5 rounded-md transition-all duration-300
-                    ${getStatusColor(criterion.status)}/10
-                    group-hover:scale-110
-                  `}>
-                    <StatusIcon className={`h-4 w-4 text-${criterion.status === 'good' ? 'success' : criterion.status === 'warning' ? 'warning' : 'danger'}`} />
-                  </div>
-                  <div>
-                    <h4 className="text-sm font-semibold group-hover:text-foreground transition-colors">
-                      {criterion.name}
-                    </h4>
-                    <span className="text-xs text-muted-foreground">
-                      Weight: {(criterion.weight * 100).toFixed(0)}%
-                    </span>
-                  </div>
+            <div key={criterion.name} className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <StatusIcon className={`h-3.5 w-3.5 shrink-0 ${cfg.textClass}`} />
+                  <span className="text-sm font-medium truncate">{criterion.name}</span>
+                  <span className="label-caps shrink-0">
+                    {(criterion.weight * 100).toFixed(0)}% weight
+                  </span>
                 </div>
-                <Badge 
-                  variant="outline" 
-                  className={`
-                    ${getStatusBadge(criterion.status)} 
-                    ${getStatusGlow(criterion.status)}
-                    transition-all duration-300
-                    font-bold
-                  `}
+                <Badge
+                  variant="outline"
+                  className={`shrink-0 font-semibold tabular-nums text-xs ${cfg.badgeClass}`}
                 >
-                  {animatedScore}/100
+                  {criterion.score}/100
                 </Badge>
               </div>
 
-              {/* Animated Progress Bar */}
-              <div className="relative h-3 bg-background/50 rounded-full overflow-hidden border border-border/30">
-                <div 
-                  className={`
-                    h-full rounded-full 
-                    ${getStatusColor(criterion.status)}
-                    transition-all duration-1000 ease-out
-                    progress-animated
-                  `}
-                  style={{ 
-                    width: `${animatedScore}%`,
-                    transitionDelay: `${index * 0.1}s`,
-                  }}
+              {/* Progress bar – clean, no shimmer */}
+              <div className="h-1.5 bg-muted rounded-full overflow-hidden">
+                <div
+                  className={`h-full ${cfg.barClass} rounded-full transition-all duration-500 ease-out`}
+                  style={{ width: `${criterion.score}%` }}
                 />
-                {/* Shimmer Effect */}
-                <div className="absolute inset-0 bg-gradient-to-r from-transparent via-white/10 to-transparent animate-shimmer" />
-                
-                {/* Score Markers */}
-                <div className="absolute inset-y-0 left-1/4 w-px bg-border/30" />
-                <div className="absolute inset-y-0 left-1/2 w-px bg-border/30" />
-                <div className="absolute inset-y-0 left-3/4 w-px bg-border/30" />
               </div>
 
-              {/* Evidence Text */}
-              <p className="text-xs text-muted-foreground leading-relaxed pl-1">
+              <p className="text-xs text-muted-foreground leading-snug pl-5">
                 {criterion.evidence}
               </p>
 
-              {/* Unavailable Warning */}
               {!criterion.available && (
-                <div className="flex items-center gap-2 text-xs text-danger font-medium animate-pulse">
-                  <AlertTriangle className="h-3 w-3" />
-                  <span>Data unavailable - score degraded</span>
-                </div>
+                <p className="text-xs text-danger pl-5">
+                  ⚠ Insufficient data — score penalised
+                </p>
               )}
             </div>
           );
         })}
 
-        {/* Overall Summary Bar */}
-        <div className="pt-4 border-t border-border/30">
-          <div className="flex items-center justify-between text-sm">
-            <span className="text-muted-foreground">Weighted Average</span>
-            <span className="font-bold text-primary">
-              {Math.round(
-                criteria.reduce((acc, c) => acc + c.score * c.weight, 0) /
-                criteria.reduce((acc, c) => acc + c.weight, 0)
-              )}
-              /100
-            </span>
-          </div>
+        <div className="pt-3 border-t border-border flex items-center justify-between">
+          <span className="text-xs text-muted-foreground uppercase tracking-wide font-semibold">
+            Weighted Average
+          </span>
+          <span className="text-sm font-bold tabular-nums text-foreground">
+            {weightedAvg}/100
+          </span>
         </div>
       </CardContent>
     </Card>

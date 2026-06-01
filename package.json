@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "concurrently \"vite\" \"tsx server/index.ts\"",
     "db:init": "tsx server/init-db.ts",
+    "db:load-csv": "tsx server/load-csv.ts",
     "server": "tsx server/index.ts",
     "build": "vite build",
     "build:dev": "vite build --mode development",

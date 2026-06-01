@@ -1270,45 +1270,55 @@ app.post('/api/upload/retraction-watch', upload.single('file'), async (req, res)
           notes: getVal(row, 'Notes', 'notes'),
         };
 
-        const queryText = `
-          INSERT INTO retractions (
-            record_id, title, subject, institution, journal, publisher, country, author, urls, 
-            article_type, retraction_date, retraction_doi, retraction_pubmed_id, 
-            original_paper_date, original_paper_doi, original_paper_pubmed_id, 
-            retraction_nature, reason, paywalled, notes
-          )
-          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)
-          ON CONFLICT (record_id) DO UPDATE SET
-            title = EXCLUDED.title,
-            subject = EXCLUDED.subject,
-            institution = EXCLUDED.institution,
-            journal = EXCLUDED.journal,
-            publisher = EXCLUDED.publisher,
-            country = EXCLUDED.country,
-            author = EXCLUDED.author,
-            urls = EXCLUDED.urls,
-            article_type = EXCLUDED.article_type,
-            retraction_date = EXCLUDED.retraction_date,
-            retraction_doi = EXCLUDED.retraction_doi,
-            retraction_pubmed_id = EXCLUDED.retraction_pubmed_id,
-            original_paper_date = EXCLUDED.original_paper_date,
-            original_paper_doi = EXCLUDED.original_paper_doi,
-            original_paper_pubmed_id = EXCLUDED.original_paper_pubmed_id,
-            retraction_nature = EXCLUDED.retraction_nature,
-            reason = EXCLUDED.reason,
-            paywalled = EXCLUDED.paywalled,
-            notes = EXCLUDED.notes
-        `;
-
-        await pool.query(queryText, [
-          mappedRow.record_id, mappedRow.title, mappedRow.subject, mappedRow.institution, mappedRow.journal,
-          mappedRow.publisher, mappedRow.country, mappedRow.author, mappedRow.urls, mappedRow.article_type,
-          mappedRow.retraction_date, mappedRow.retraction_doi, mappedRow.retraction_pubmed_id, mappedRow.original_paper_date,
-          mappedRow.original_paper_doi, mappedRow.original_paper_pubmed_id, mappedRow.retraction_nature, mappedRow.reason,
-          mappedRow.paywalled, mappedRow.notes
-        ]);
-        
-        successCount++;
+        try {
+          if (mappedRow.record_id) {
+            // Upsert by record_id when available
+            await pool.query(`
+              INSERT INTO retractions (
+                record_id, title, subject, institution, journal, publisher, country, author, urls, 
+                article_type, retraction_date, retraction_doi, retraction_pubmed_id, 
+                original_paper_date, original_paper_doi, original_paper_pubmed_id, 
+                retraction_nature, reason, paywalled, notes
+              )
+              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)
+              ON CONFLICT (record_id) DO UPDATE SET
+                title = EXCLUDED.title, subject = EXCLUDED.subject, institution = EXCLUDED.institution,
+                journal = EXCLUDED.journal, publisher = EXCLUDED.publisher, country = EXCLUDED.country,
+                author = EXCLUDED.author, urls = EXCLUDED.urls, article_type = EXCLUDED.article_type,
+                retraction_date = EXCLUDED.retraction_date, retraction_doi = EXCLUDED.retraction_doi,
+                retraction_pubmed_id = EXCLUDED.retraction_pubmed_id, original_paper_date = EXCLUDED.original_paper_date,
+                original_paper_doi = EXCLUDED.original_paper_doi, original_paper_pubmed_id = EXCLUDED.original_paper_pubmed_id,
+                retraction_nature = EXCLUDED.retraction_nature, reason = EXCLUDED.reason,
+                paywalled = EXCLUDED.paywalled, notes = EXCLUDED.notes
+            `, [
+              mappedRow.record_id, mappedRow.title, mappedRow.subject, mappedRow.institution, mappedRow.journal,
+              mappedRow.publisher, mappedRow.country, mappedRow.author, mappedRow.urls, mappedRow.article_type,
+              mappedRow.retraction_date, mappedRow.retraction_doi, mappedRow.retraction_pubmed_id, mappedRow.original_paper_date,
+              mappedRow.original_paper_doi, mappedRow.original_paper_pubmed_id, mappedRow.retraction_nature, mappedRow.reason,
+              mappedRow.paywalled, mappedRow.notes
+            ]);
+          } else {
+            // Plain insert when no record_id
+            await pool.query(`
+              INSERT INTO retractions (
+                title, subject, institution, journal, publisher, country, author, urls, 
+                article_type, retraction_date, retraction_doi, retraction_pubmed_id, 
+                original_paper_date, original_paper_doi, original_paper_pubmed_id, 
+                retraction_nature, reason, paywalled, notes
+              )
+              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
+            `, [
+              mappedRow.title, mappedRow.subject, mappedRow.institution, mappedRow.journal,
+              mappedRow.publisher, mappedRow.country, mappedRow.author, mappedRow.urls, mappedRow.article_type,
+              mappedRow.retraction_date, mappedRow.retraction_doi, mappedRow.retraction_pubmed_id, mappedRow.original_paper_date,
+              mappedRow.original_paper_doi, mappedRow.original_paper_pubmed_id, mappedRow.retraction_nature, mappedRow.reason,
+              mappedRow.paywalled, mappedRow.notes
+            ]);
+          }
+          successCount++;
+        } catch (insertErr: any) {
+          console.error(`[Upload] Insert error for record ${mappedRow.record_id}: ${insertErr.message}`);
+        }
       });
 
       await Promise.all(upsertPromises);
@@ -1460,47 +1470,54 @@ app.post('/api/sync-retraction-database', async (req, res) => {
               notes: getVal(row, 'Notes', 'notes'),
             };
 
-            const queryText = `
-              INSERT INTO retractions (
-                record_id, title, subject, institution, journal, publisher, country, author, urls, 
-                article_type, retraction_date, retraction_doi, retraction_pubmed_id, 
-                original_paper_date, original_paper_doi, original_paper_pubmed_id, 
-                retraction_nature, reason, paywalled, notes
-              )
-              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)
-              ON CONFLICT (record_id) DO UPDATE SET
-                title = EXCLUDED.title,
-                subject = EXCLUDED.subject,
-                institution = EXCLUDED.institution,
-                journal = EXCLUDED.journal,
-                publisher = EXCLUDED.publisher,
-                country = EXCLUDED.country,
-                author = EXCLUDED.author,
-                urls = EXCLUDED.urls,
-                article_type = EXCLUDED.article_type,
-                retraction_date = EXCLUDED.retraction_date,
-                retraction_doi = EXCLUDED.retraction_doi,
-                retraction_pubmed_id = EXCLUDED.retraction_pubmed_id,
-                original_paper_date = EXCLUDED.original_paper_date,
-                original_paper_doi = EXCLUDED.original_paper_doi,
-                original_paper_pubmed_id = EXCLUDED.original_paper_pubmed_id,
-                retraction_nature = EXCLUDED.retraction_nature,
-                reason = EXCLUDED.reason,
-                paywalled = EXCLUDED.paywalled,
-                notes = EXCLUDED.notes
-            `;
-
             try {
-              await pool.query(queryText, [
-                mappedRow.record_id, mappedRow.title, mappedRow.subject, mappedRow.institution, mappedRow.journal,
-                mappedRow.publisher, mappedRow.country, mappedRow.author, mappedRow.urls, mappedRow.article_type,
-                mappedRow.retraction_date, mappedRow.retraction_doi, mappedRow.retraction_pubmed_id, mappedRow.original_paper_date,
-                mappedRow.original_paper_doi, mappedRow.original_paper_pubmed_id, mappedRow.retraction_nature, mappedRow.reason,
-                mappedRow.paywalled, mappedRow.notes
-              ]);
+              if (mappedRow.record_id) {
+                // Upsert by record_id when available
+                await pool.query(`
+                  INSERT INTO retractions (
+                    record_id, title, subject, institution, journal, publisher, country, author, urls, 
+                    article_type, retraction_date, retraction_doi, retraction_pubmed_id, 
+                    original_paper_date, original_paper_doi, original_paper_pubmed_id, 
+                    retraction_nature, reason, paywalled, notes
+                  )
+                  VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)
+                  ON CONFLICT (record_id) DO UPDATE SET
+                    title = EXCLUDED.title, subject = EXCLUDED.subject, institution = EXCLUDED.institution,
+                    journal = EXCLUDED.journal, publisher = EXCLUDED.publisher, country = EXCLUDED.country,
+                    author = EXCLUDED.author, urls = EXCLUDED.urls, article_type = EXCLUDED.article_type,
+                    retraction_date = EXCLUDED.retraction_date, retraction_doi = EXCLUDED.retraction_doi,
+                    retraction_pubmed_id = EXCLUDED.retraction_pubmed_id, original_paper_date = EXCLUDED.original_paper_date,
+                    original_paper_doi = EXCLUDED.original_paper_doi, original_paper_pubmed_id = EXCLUDED.original_paper_pubmed_id,
+                    retraction_nature = EXCLUDED.retraction_nature, reason = EXCLUDED.reason,
+                    paywalled = EXCLUDED.paywalled, notes = EXCLUDED.notes
+                `, [
+                  mappedRow.record_id, mappedRow.title, mappedRow.subject, mappedRow.institution, mappedRow.journal,
+                  mappedRow.publisher, mappedRow.country, mappedRow.author, mappedRow.urls, mappedRow.article_type,
+                  mappedRow.retraction_date, mappedRow.retraction_doi, mappedRow.retraction_pubmed_id, mappedRow.original_paper_date,
+                  mappedRow.original_paper_doi, mappedRow.original_paper_pubmed_id, mappedRow.retraction_nature, mappedRow.reason,
+                  mappedRow.paywalled, mappedRow.notes
+                ]);
+              } else {
+                // Plain insert when no record_id
+                await pool.query(`
+                  INSERT INTO retractions (
+                    title, subject, institution, journal, publisher, country, author, urls, 
+                    article_type, retraction_date, retraction_doi, retraction_pubmed_id, 
+                    original_paper_date, original_paper_doi, original_paper_pubmed_id, 
+                    retraction_nature, reason, paywalled, notes
+                  )
+                  VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)
+                `, [
+                  mappedRow.title, mappedRow.subject, mappedRow.institution, mappedRow.journal,
+                  mappedRow.publisher, mappedRow.country, mappedRow.author, mappedRow.urls, mappedRow.article_type,
+                  mappedRow.retraction_date, mappedRow.retraction_doi, mappedRow.retraction_pubmed_id, mappedRow.original_paper_date,
+                  mappedRow.original_paper_doi, mappedRow.original_paper_pubmed_id, mappedRow.retraction_nature, mappedRow.reason,
+                  mappedRow.paywalled, mappedRow.notes
+                ]);
+              }
               successCount++;
-            } catch (insertErr) {
-              console.error(`[Sync API] Error inserting record_id ${mappedRow.record_id}:`, insertErr);
+            } catch (insertErr: any) {
+              console.error(`[Sync API] Error inserting record_id ${mappedRow.record_id}:`, insertErr.message);
               failedCount++;
             }
           });

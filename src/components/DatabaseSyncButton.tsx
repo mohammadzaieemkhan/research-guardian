@@ -3,11 +3,11 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
 import { Badge } from "@/components/ui/badge";
-import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
 import { Database, RefreshCw, CheckCircle, XCircle, Loader2 } from "lucide-react";
 
 const ESTIMATED_TOTAL_RECORDS = 50000;
+const API_BASE = "http://localhost:3000";
 
 interface SyncStatus {
   status: 'idle' | 'syncing' | 'success' | 'error';
@@ -35,16 +35,20 @@ export default function DatabaseSyncButton() {
 
   const pollStatus = async (runId: string) => {
     try {
-      const { data: statusData, error } = await supabase.functions.invoke('sync-retraction-database', {
-        body: { action: 'status', runId },
+      const response = await fetch(`${API_BASE}/api/sync-retraction-database`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'status', runId }),
       });
 
-      if (error) {
-        throw new Error(error.message || 'Failed to fetch sync status');
+      if (!response.ok) {
+        throw new Error(`Failed to fetch sync status: HTTP ${response.status}`);
       }
 
-      if (!statusData || statusData.error) {
-        throw new Error(statusData?.message || 'Failed to fetch sync status');
+      const statusData = await response.json();
+
+      if (statusData.error) {
+        throw new Error(statusData.message || 'Failed to fetch sync status');
       }
 
       if (statusData.status === 'completed') {
@@ -55,7 +59,7 @@ export default function DatabaseSyncButton() {
           totalRecords: statusData.processed_count,
           failedRecords: statusData.failed_count,
         });
-        toast.success(`Database synced: ${statusData.processed_count?.toLocaleString()} records`);
+        toast.success(`Database synced: ${statusData.processed_count?.toLocaleString()} records loaded`);
       } else if (statusData.status === 'failed') {
         stopPolling();
         setSyncStatus({
@@ -65,49 +69,57 @@ export default function DatabaseSyncButton() {
         toast.error(`Sync failed: ${statusData.error_message}`);
       } else {
         const processed = statusData.processed_count || 0;
+        const statusMsg = statusData.error_message; // used as progress message during running
         setSyncStatus((prev) => ({
           ...prev,
           processedCount: processed,
-          message: `Processing... ${processed.toLocaleString()} records`,
+          message: statusMsg || `Processing... ${processed.toLocaleString()} records`,
         }));
       }
     } catch (error) {
-      console.error('Error polling status:', error);
+      console.error('Error polling sync status:', error);
     }
   };
 
   const handleSync = async () => {
-    setSyncStatus({ status: 'syncing', message: 'Starting sync...' });
-    
+    setSyncStatus({ status: 'syncing', message: 'Starting sync from local CSV...' });
+
     try {
-      const { data, error } = await supabase.functions.invoke('sync-retraction-database');
-      
-      if (error) {
-        throw new Error(error.message || 'Failed to start sync');
+      const response = await fetch(`${API_BASE}/api/sync-retraction-database`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      });
+
+      if (!response.ok) {
+        const errText = await response.text();
+        throw new Error(errText || `Failed to start sync: HTTP ${response.status}`);
       }
-      
-      if (data?.error) {
+
+      const data = await response.json();
+
+      if (data.error) {
         throw new Error(data.message || 'Sync failed to start');
       }
-      
-      if (data?.runId) {
+
+      if (data.runId) {
         setSyncStatus({
           status: 'syncing',
-          message: 'Sync started, downloading CSV...',
+          message: 'Sync started — reading local CSV dataset...',
           runId: data.runId,
         });
-        
-        // Start polling for status
+
+        // Start polling for status every 3 seconds
         pollIntervalRef.current = setInterval(() => pollStatus(data.runId), 3000);
       } else {
-        // Fallback for immediate response
+        // Immediate response (already running etc.)
         setSyncStatus({
           status: 'success',
           message: data.message,
           totalRecords: data.totalRecords,
           failedRecords: data.failedRecords,
         });
-        toast.success(`Database synced: ${data.totalRecords?.toLocaleString()} records`);
+        toast.success(data.message || 'Sync complete');
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Unknown error';
@@ -132,14 +144,14 @@ export default function DatabaseSyncButton() {
           Retraction Watch Database
         </CardTitle>
         <CardDescription>
-          Sync the latest retraction data from GitLab
+          Load the local Retraction Watch CSV file into the PostgreSQL database. Required before retraction checks will work.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
         {syncStatus.status === 'idle' && (
           <Button onClick={handleSync} className="w-full" variant="outline">
             <RefreshCw className="mr-2 h-4 w-4" />
-            Sync Database
+            Load Retraction Database from CSV
           </Button>
         )}
 
@@ -156,12 +168,12 @@ export default function DatabaseSyncButton() {
                 </span>
               )}
             </div>
-            <Progress 
-              value={syncStatus.processedCount ? Math.min(100, (syncStatus.processedCount / ESTIMATED_TOTAL_RECORDS) * 100) : 0} 
-              className="w-full" 
+            <Progress
+              value={syncStatus.processedCount ? Math.min(100, (syncStatus.processedCount / ESTIMATED_TOTAL_RECORDS) * 100) : 5}
+              className="w-full"
             />
             <p className="text-xs text-muted-foreground">
-              Processing ~{ESTIMATED_TOTAL_RECORDS.toLocaleString()} retraction records...
+              Processing ~{ESTIMATED_TOTAL_RECORDS.toLocaleString()} retraction records from local CSV...
             </p>
             <Button onClick={handleRetry} variant="ghost" size="sm" className="w-full">
               Cancel
@@ -173,7 +185,7 @@ export default function DatabaseSyncButton() {
           <div className="space-y-3">
             <div className="flex items-center gap-2 text-green-600 dark:text-green-400">
               <CheckCircle className="h-5 w-5" />
-              <span className="font-medium">Sync Complete</span>
+              <span className="font-medium">Database Loaded Successfully</span>
             </div>
             <div className="flex flex-wrap gap-2">
               <Badge variant="secondary">
@@ -187,7 +199,7 @@ export default function DatabaseSyncButton() {
             </div>
             <Button onClick={handleRetry} variant="outline" size="sm" className="w-full">
               <RefreshCw className="mr-2 h-4 w-4" />
-              Sync Again
+              Reload Database
             </Button>
           </div>
         )}

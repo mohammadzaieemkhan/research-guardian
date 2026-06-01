@@ -15,6 +15,7 @@ interface AnalysisProgressGraphProps {
     hIndex?: number;
     retractions?: number;
   };
+  className?: string;
 }
 
 const steps: Array<{ key: string; label: string; icon: React.ElementType; description: string }> = [
@@ -44,7 +45,7 @@ const statusToIndex = (status: ProgressStatus) => {
   }
 };
 
-export default function AnalysisProgressGraph({ status, researcherName, summary }: AnalysisProgressGraphProps) {
+export default function AnalysisProgressGraph({ status, researcherName, summary, className }: AnalysisProgressGraphProps) {
   const activeIndex = statusToIndex(status);
   const [mounted, setMounted] = useState(false);
 
@@ -53,14 +54,14 @@ export default function AnalysisProgressGraph({ status, researcherName, summary 
   }, []);
 
   return (
-    <Card className={`
+    <Card className={cn(`
       sticky top-6 
       relative overflow-hidden
       bg-gradient-to-br from-card via-card to-primary/5
       border-border/50 backdrop-blur-sm
       shadow-2xl
       ${mounted ? 'animate-slide-left-fade' : 'opacity-0'}
-    `}>
+    `, className)}>
       {/* Animated Background */}
       <div className="absolute inset-0 pointer-events-none">
         {/* Grid Pattern */}

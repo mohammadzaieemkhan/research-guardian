@@ -1,117 +1,113 @@
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { PieChart, Pie, Cell, ResponsiveContainer, Legend, Tooltip } from "recharts";
+import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Cell } from "recharts";
 import { ResearchField } from "@/types/researcher";
-import { Atom } from "lucide-react";
 
 interface ResearchFieldsChartProps {
   fields: ResearchField[];
 }
 
-const COLORS = [
-  "hsl(var(--primary))",
+// Muted, desaturated academic palette
+const FIELD_COLORS = [
+  "hsl(var(--chart-1))",
   "hsl(var(--chart-2))",
   "hsl(var(--chart-3))",
   "hsl(var(--chart-4))",
   "hsl(var(--chart-5))",
-  "hsl(var(--accent))",
+  "hsl(var(--muted-foreground))",
 ];
+
+const TOOLTIP_STYLE = {
+  backgroundColor: "hsl(var(--card))",
+  border: "1px solid hsl(var(--border))",
+  borderRadius: "4px",
+  fontSize: "12px",
+  boxShadow: "0 2px 6px rgba(0,0,0,0.08)",
+};
+
+const AXIS_STYLE = {
+  fontSize: 11,
+  fill: "hsl(var(--muted-foreground))",
+};
 
 export default function ResearchFieldsChart({ fields }: ResearchFieldsChartProps) {
   const topField = fields.length > 0 ? fields[0] : null;
 
+  // Use a horizontal bar chart – more readable for field names
+  const chartData = fields.map((f) => ({ name: f.field, count: f.count, pct: f.percentage }));
+
   return (
     <Card>
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          <Atom className="h-5 w-5" />
+      <CardHeader className="pb-2">
+        <CardTitle className="text-sm font-semibold uppercase tracking-wide text-muted-foreground">
           Research Fields Distribution
         </CardTitle>
       </CardHeader>
       <CardContent className="space-y-4">
         {topField && (
-          <div className="p-4 rounded-lg bg-primary/5 border border-primary/20">
-            <p className="text-sm text-muted-foreground mb-1">Primary Research Field</p>
-            <p className="text-lg font-semibold text-primary">{topField.field}</p>
-            <p className="text-sm text-muted-foreground mt-1">
-              {topField.percentage.toFixed(1)}% of publications ({topField.count} papers)
-            </p>
+          <div className="flex items-center justify-between p-3 bg-muted/40 rounded border border-border/60">
+            <div>
+              <p className="label-caps">Primary Field</p>
+              <p className="text-sm font-semibold text-foreground mt-0.5">{topField.field}</p>
+            </div>
+            <div className="text-right">
+              <p className="text-lg font-bold tabular-nums text-primary">
+                {topField.percentage.toFixed(1)}%
+              </p>
+              <p className="text-xs text-muted-foreground">{topField.count} papers</p>
+            </div>
           </div>
         )}
 
-        <ResponsiveContainer width="100%" height={300}>
-          <PieChart>
-            <Pie
-              data={fields}
-              cx="50%"
-              cy="50%"
-              labelLine={false}
-              label={({ field, percentage, cx, cy, midAngle, innerRadius, outerRadius }) => {
-                const RADIAN = Math.PI / 180;
-                const radius = outerRadius + 25;
-                const x = cx + radius * Math.cos(-midAngle * RADIAN);
-                const y = cy + radius * Math.sin(-midAngle * RADIAN);
-                return (
-                  <text
-                    x={x}
-                    y={y}
-                    fill="hsl(var(--foreground))"
-                    textAnchor={x > cx ? 'start' : 'end'}
-                    dominantBaseline="central"
-                    fontSize={12}
-                  >
-                    {`${field}: ${percentage.toFixed(0)}%`}
-                  </text>
-                );
-              }}
-              outerRadius={80}
-              fill="hsl(var(--primary))"
-              dataKey="count"
-            >
-              {fields.map((entry, index) => (
-                <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
-              ))}
-            </Pie>
+        <ResponsiveContainer width="100%" height={Math.max(180, fields.length * 32)}>
+          <BarChart data={chartData} layout="vertical" barCategoryGap="25%">
+            <CartesianGrid
+              strokeDasharray="4 4"
+              stroke="hsl(var(--border))"
+              horizontal={false}
+            />
+            <XAxis
+              type="number"
+              tick={AXIS_STYLE}
+              axisLine={false}
+              tickLine={false}
+            />
+            <YAxis
+              type="category"
+              dataKey="name"
+              tick={AXIS_STYLE}
+              axisLine={false}
+              tickLine={false}
+              width={110}
+            />
             <Tooltip
-              contentStyle={{
-                backgroundColor: "hsl(var(--card))",
-                border: "1px solid hsl(var(--border))",
-                borderRadius: "var(--radius)",
-                color: "hsl(var(--foreground))",
-              }}
-              labelStyle={{
-                color: "hsl(var(--foreground))",
-              }}
-              itemStyle={{
-                color: "hsl(var(--foreground))",
-              }}
-              formatter={(value: number, name: string, props: any) => [
-                `${value} papers (${props.payload.percentage.toFixed(1)}%)`,
-                props.payload.field,
+              contentStyle={TOOLTIP_STYLE}
+              cursor={{ fill: "hsl(var(--muted))", opacity: 0.5 }}
+              formatter={(value: number, _: string, props: any) => [
+                `${value} papers (${props.payload.pct.toFixed(1)}%)`,
+                "Count",
               ]}
             />
-            <Legend
-              wrapperStyle={{
-                color: "hsl(var(--foreground))",
-              }}
-              formatter={(value, entry, index) => (
-                <span style={{ color: "hsl(var(--foreground))" }}>{fields[index]?.field || value}</span>
-              )}
-            />
-          </PieChart>
+            <Bar dataKey="count" radius={[0, 2, 2, 0]} maxBarSize={18}>
+              {chartData.map((_, index) => (
+                <Cell key={`cell-${index}`} fill={FIELD_COLORS[index % FIELD_COLORS.length]} />
+              ))}
+            </Bar>
+          </BarChart>
         </ResponsiveContainer>
 
-        <div className="space-y-1">
+        {/* Simple table legend */}
+        <div className="divide-y divide-border/50 max-h-[120px] overflow-y-auto pr-1">
           {fields.map((field, index) => (
-            <div key={field.field} className="flex items-center justify-between text-sm">
+            <div key={field.field} className="flex items-center justify-between py-1.5 text-xs">
               <div className="flex items-center gap-2">
                 <div
-                  className="w-3 h-3 rounded-full"
-                  style={{ backgroundColor: COLORS[index % COLORS.length] }}
+                  className="w-2.5 h-2.5 rounded-sm shrink-0"
+                  style={{ backgroundColor: FIELD_COLORS[index % FIELD_COLORS.length] }}
                 />
-                <span>{field.field}</span>
+                <span className="text-foreground">{field.field}</span>
               </div>
-              <span className="text-muted-foreground">
-                {field.count} ({field.percentage.toFixed(1)}%)
+              <span className="text-muted-foreground tabular-nums">
+                {field.count} papers · {field.percentage.toFixed(1)}%
               </span>
             </div>
           ))}

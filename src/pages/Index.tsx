@@ -21,7 +21,8 @@ import { supabase } from "@/integrations/supabase/client";
 import DatabaseSyncButton from "@/components/DatabaseSyncButton";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { FileDown, ArrowLeft, RefreshCw, Sparkles, Shield, Moon, Sun, Monitor, AlertTriangle } from "lucide-react";
+import { FileDown, ArrowLeft, RefreshCw, Shield, Moon, Sun, Monitor, AlertTriangle, Database } from "lucide-react";
+import { Card } from "@/components/ui/card";
 import { generatePDFReport } from "@/lib/pdfExport";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
@@ -42,43 +43,7 @@ interface RetractionMatch {
   matchMethod: string;
 }
 
-// Floating particle component
-const FloatingParticle = ({ delay, duration, size, left, top }: {
-  delay: number;
-  duration: number;
-  size: number;
-  left: string;
-  top: string;
-}) => (
-  <div
-    className="absolute rounded-full bg-gradient-to-br from-primary/10 to-accent/10 dark:from-primary/30 dark:to-accent/30 blur-sm"
-    style={{
-      width: size,
-      height: size,
-      left,
-      top,
-      animation: `float ${duration}s ease-in-out infinite`,
-      animationDelay: `${delay}s`,
-    }}
-  />
-);
 
-// Meteor component
-const Meteor = ({ delay, left }: { delay: number; left: string }) => (
-  <div
-    className="absolute h-0.5 w-0.5 rounded-full bg-primary/50 dark:bg-primary shadow-[0_0_0_1px_#ffffff10] rotate-[215deg]"
-    style={{
-      top: 0,
-      left,
-      animation: `meteor 5s linear infinite`,
-      animationDelay: `${delay}s`,
-    }}
-  >
-    <div
-      className="absolute top-1/2 -translate-y-1/2 w-[50px] h-[1px] bg-gradient-to-r from-primary/50 dark:from-primary to-transparent"
-    />
-  </div>
-);
 
 const Index = () => {
   const [isLoading, setIsLoading] = useState(false);
@@ -515,22 +480,7 @@ const Index = () => {
 
   const showProgressPanel = !researcherData && batchResults.length === 0;
 
-  // Generate floating particles
-  const particles = Array.from({ length: 15 }, (_, i) => ({
-    delay: Math.random() * 5,
-    duration: 5 + Math.random() * 5,
-    size: 4 + Math.random() * 8,
-    left: `${Math.random() * 100}%`,
-    top: `${Math.random() * 100}%`,
-  }));
-
-  // Generate meteors
-  const meteors = Array.from({ length: 8 }, (_, i) => ({
-    delay: i * 0.6,
-    left: `${10 + Math.random() * 80}%`,
-  }));
-
-  return (
+return (
     <div className="min-h-screen bg-background relative">
       {/* Subtle Background - removed animations */}
       <div className="fixed inset-0 pointer-events-none">
@@ -538,7 +488,7 @@ const Index = () => {
         <div className="absolute inset-0 bg-gradient-to-br from-primary/[0.02] via-transparent to-accent/[0.02]" />
       </div>
 
-      <div className="container py-8 relative z-10">
+      <div className={showSearch ? "container py-8 relative z-10" : "w-full px-6 py-6 relative z-10"}>
         {/* Theme Toggle - Fixed Position */}
         <div className="fixed top-4 right-4 z-50">
           <Button
@@ -576,19 +526,19 @@ const Index = () => {
                 retractions, citation quality, and collaboration networks
               </p>
 
-              {/* Feature Pills - Static */}
-              <div className="flex flex-wrap justify-center gap-3">
+              {/* Feature badges */}
+              <div className="flex flex-wrap justify-center gap-2">
                 {[
-                  { icon: Shield, label: "Retraction Detection" },
-                  { icon: Sparkles, label: "Citation Quality" },
+                  { label: "Retraction Watch Integration" },
+                  { label: "Citation Quality Analysis" },
+                  { label: "Publication Pattern Detection" },
                 ].map((feature) => (
-                  <div
+                  <span
                     key={feature.label}
-                    className="flex items-center gap-2 px-3 py-1.5 rounded-full border border-border bg-card text-sm"
+                    className="px-3 py-1 rounded border border-border bg-card text-xs font-medium text-muted-foreground"
                   >
-                    <feature.icon className="w-4 h-4 text-primary" />
-                    <span className="font-medium text-foreground">{feature.label}</span>
-                  </div>
+                    {feature.label}
+                  </span>
                 ))}
               </div>
             </div>
@@ -622,61 +572,143 @@ const Index = () => {
             </div>
           </div>
         ) : (
-          <div className={`w-full ${mounted ? 'opacity-100' : 'opacity-0'} transition-opacity duration-200`}>
-            <div className="mb-4">
-              <Button
-                variant="outline"
-                onClick={handleBackToSearch}
-                className="group border-border bg-card"
-              >
-                <ArrowLeft className="mr-2 h-4 w-4 transition-transform group-hover:-translate-x-1" />
+          <div className="w-full">
+            {/* Top bar */}
+            <div className="flex items-center justify-between mb-5">
+              <Button variant="outline" size="sm" onClick={handleBackToSearch}>
+                <ArrowLeft className="mr-2 h-4 w-4" />
                 Back to Search
               </Button>
+              {researcherData && candidates.length === 0 && retractionMatches.length === 0 && (
+                <Button variant="default" size="sm" onClick={() => handleExport(researcherData)}>
+                  <FileDown className="mr-2 h-4 w-4" />
+                  Export PDF
+                </Button>
+              )}
             </div>
-            <div
-              className={
-                showProgressPanel
-                  ? "grid lg:grid-cols-[3fr_2fr] gap-6 items-start"
-                  : "w-full max-w-6xl mx-auto space-y-6"
-              }
-            >
-              <div className="space-y-6 w-full">
-                {errorMessage && !researcherData && candidates.length === 0 && retractionMatches.length === 0 && (
-                  <div className="flex flex-col items-center gap-4 p-6 bg-destructive/10 rounded-lg max-w-md border border-destructive/30">
-                    <p className="text-destructive text-center">{errorMessage}</p>
-                    <Button onClick={handleRetry} variant="outline" className="hover-lift">
-                      <RefreshCw className="mr-2 h-4 w-4" />
-                      Try Again
-                    </Button>
-                  </div>
-                )}
-
-                {candidates.length > 0 && (
-                  <div className="flex justify-center animate-scale-in">
-                    <ResearcherDisambiguation
-                      candidates={candidates}
-                      onSelect={handleSelectCandidate}
-                      onCancel={() => setCandidates([])}
-                      isLoading={isLoading}
+            {/* Loading progress panel – visible during initial analysis */}
+            {showProgressPanel && (
+              <div className="mb-6">
+                <div className="grid grid-cols-12 gap-3">
+                  <div className="col-span-12 lg:col-span-6 flex flex-col">
+                    <AnalysisProgressGraph
+                      status={progressStatus}
+                      researcherName={researcherData?.name || pendingResearcherName || manualAuthorName || lastInputValue}
+                      summary={progressSummary}
+                      className="flex-1 h-full"
                     />
                   </div>
-                )}
+                  <div className="col-span-12 lg:col-span-6 flex flex-col">
+                    {/* Retraction Watch loading status panel */}
+                    <Card className="flex-grow flex-1 relative overflow-hidden bg-gradient-to-br from-card via-card to-destructive/5 border border-border/60 shadow-xl flex flex-col justify-between p-5 min-h-[460px] h-full">
+                      <div className="absolute inset-0 pointer-events-none">
+                        <div 
+                          className="absolute inset-0 opacity-[0.02] dark:opacity-[0.03]"
+                          style={{
+                            backgroundImage: `linear-gradient(hsl(var(--destructive)) 1px, transparent 1px), linear-gradient(90deg, hsl(var(--destructive)) 1px, transparent 1px)`,
+                            backgroundSize: '20px 20px',
+                          }}
+                        />
+                      </div>
+                      <div className="space-y-4 relative z-10 flex-1">
+                        <div className="flex items-center gap-3">
+                          <div className="p-2 rounded-lg bg-destructive/10 animate-pulse">
+                            <Database className="h-5 w-5 text-destructive" />
+                          </div>
+                          <div>
+                            <h3 className="text-sm font-semibold tracking-tight text-foreground">Retractions Verification</h3>
+                            <p className="text-[10px] text-muted-foreground">GitLab Retraction Watch Database</p>
+                          </div>
+                        </div>
 
-                {retractionMatches.length > 0 && (
-                  <div className="flex justify-center">
-                    <RetractionMatchDisambiguation
-                      matches={retractionMatches}
-                      researcherName={pendingResearcherName}
-                      onConfirm={handleConfirmRetractions}
-                      onNoneMatch={handleNoneMatch}
-                      onSkip={handleSkipRetractionCheck}
-                      isLoading={isLoading}
-                    />
+                        <div className="space-y-3 py-1">
+                          <div className="p-3 rounded-lg border border-destructive/20 bg-destructive/5 space-y-2">
+                            <div className="flex items-center justify-between text-xs">
+                              <span className="font-semibold text-destructive flex items-center gap-1.5">
+                                <span className="flex h-2 w-2 relative">
+                                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-destructive opacity-75"></span>
+                                  <span className="relative inline-flex rounded-full h-2 w-2 bg-destructive"></span>
+                                </span>
+                                Retractions Loading
+                              </span>
+                              <span className="text-[10px] text-muted-foreground">Verification active</span>
+                            </div>
+                            <p className="text-[11px] text-muted-foreground leading-relaxed">
+                              Scanning local index for retraction events. Validating researcher name spellings, affiliations, and co-authors to eliminate duplicate records or homonyms.
+                            </p>
+                          </div>
+
+                          <div className="space-y-2 text-xs pt-1">
+                            <div className="flex items-center justify-between text-muted-foreground border-b border-border/50 pb-1.5">
+                              <span>Source:</span>
+                              <span className="font-medium text-foreground">GitLab (retraction-watch-data)</span>
+                            </div>
+                            <div className="flex items-center justify-between text-muted-foreground border-b border-border/50 pb-1.5">
+                              <span>Total Index Records:</span>
+                              <span className="font-medium text-foreground">67,792 publications</span>
+                            </div>
+                            <div className="flex items-center justify-between text-muted-foreground">
+                              <span>Verification Model:</span>
+                              <span className="font-medium text-foreground">High-precision Fuzzy Match</span>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="pt-3 border-t border-border/30 relative z-10 flex items-center gap-3">
+                        <div className="flex gap-1.5 shrink-0">
+                          <span className="w-1.5 h-1.5 rounded-full bg-destructive animate-bounce" style={{ animationDelay: '0ms' }} />
+                          <span className="w-1.5 h-1.5 rounded-full bg-destructive animate-bounce" style={{ animationDelay: '150ms' }} />
+                          <span className="w-1.5 h-1.5 rounded-full bg-destructive animate-bounce" style={{ animationDelay: '300ms' }} />
+                        </div>
+                        <span className="text-[10px] text-muted-foreground truncate font-medium">
+                          Cross-referencing database...
+                        </span>
+                      </div>
+                    </Card>
                   </div>
-                )}
+                </div>
+              </div>
+            )}
 
-                {/* Batch Retraction Disambiguation */}
-                {isBatchDisambiguating && batchPendingResearchers.length > 0 && batchCurrentIndex < batchPendingResearchers.length && (
+            {/* Disambiguation / error states */}
+            <div className="space-y-6 w-full">
+              {errorMessage && !researcherData && candidates.length === 0 && retractionMatches.length === 0 && (
+                <div className="flex flex-col gap-3 p-4 bg-destructive/8 rounded border border-destructive/30 max-w-md">
+                  <p className="text-sm text-destructive">{errorMessage}</p>
+                  <Button onClick={handleRetry} variant="outline" size="sm">
+                    <RefreshCw className="mr-2 h-4 w-4" />
+                    Try Again
+                  </Button>
+                </div>
+              )}
+
+              {candidates.length > 0 && (
+                <div className="flex justify-center">
+                  <ResearcherDisambiguation
+                    candidates={candidates}
+                    onSelect={handleSelectCandidate}
+                    onCancel={() => setCandidates([])}
+                    isLoading={isLoading}
+                  />
+                </div>
+              )}
+
+              {retractionMatches.length > 0 && (
+                <div className="flex justify-center">
+                  <RetractionMatchDisambiguation
+                    matches={retractionMatches}
+                    researcherName={pendingResearcherName}
+                    onConfirm={handleConfirmRetractions}
+                    onNoneMatch={handleNoneMatch}
+                    onSkip={handleSkipRetractionCheck}
+                    isLoading={isLoading}
+                  />
+                </div>
+              )}
+
+              {/* Batch Retraction Disambiguation */}
+              {isBatchDisambiguating && batchPendingResearchers.length > 0 && batchCurrentIndex < batchPendingResearchers.length && (
                   <div className="space-y-4">
                     {/* Progress Header */}
                     <div className="flex items-center justify-between p-4 bg-card border border-border rounded-lg">
@@ -713,7 +745,7 @@ const Index = () => {
                   </div>
                 )}
 
-                {batchResults.length > 0 ? (
+              {batchResults.length > 0 ? (
                   <>
                     {/* Comparative Analysis Section */}
                     {batchResults.length >= 2 && (
@@ -787,79 +819,94 @@ const Index = () => {
                       ))}
                     </div>
                   </>
-                ) : researcherData && candidates.length === 0 && retractionMatches.length === 0 ? (
-                  <>
-                    <div className="flex justify-end items-center animate-slide-left-fade">
-                      <Button
-                        variant="default"
-                        onClick={() => handleExport(researcherData)}
-                        className="hover-lift glow group"
-                      >
-                        <FileDown className="mr-2 h-4 w-4 transition-transform group-hover:scale-110" />
-                        Export PDF
-                      </Button>
+              ) : researcherData && candidates.length === 0 && retractionMatches.length === 0 ? (
+                <div className="space-y-3">
+                  {/* ── POWER BI STYLE DASHBOARD ─────────────────────────────────── */}
+
+                  {/* ROW 1 – Score header strip (full width) */}
+                  <ScoreCard
+                    score={researcherData.scoreCategory}
+                    researcherName={researcherData.name}
+                    overallScore={researcherData.overallScore}
+                  />
+
+                  {/* ROW 2 – KPI tiles: 4 equal columns */}
+                  <MetricsGrid
+                    totalPublications={researcherData.totalPublications}
+                    totalCitations={researcherData.totalCitations}
+                    hIndex={researcherData.hIndex}
+                    retractions={researcherData.retractions}
+                  />
+
+                  {/* ROW 3 – Two-column analytical layout */}
+                  <div className="grid grid-cols-12 gap-3">
+                    {/* LEFT COLUMN: Integrity & Alerts (5/12 width) */}
+                    <div className="col-span-12 lg:col-span-5 space-y-3">
+                      {/* Checking Retraction Watch loading status if active */}
+                      {isLoading && (
+                        <div className="flex items-center gap-3 px-4 py-3 rounded border border-primary/30 bg-primary/5 shadow-sm">
+                          <div className="flex gap-1 shrink-0">
+                            <span className="w-1.5 h-1.5 rounded-full bg-primary animate-bounce" style={{ animationDelay: '0ms' }} />
+                            <span className="w-1.5 h-1.5 rounded-full bg-primary animate-bounce" style={{ animationDelay: '150ms' }} />
+                            <span className="w-1.5 h-1.5 rounded-full bg-primary animate-bounce" style={{ animationDelay: '300ms' }} />
+                          </div>
+                          <div>
+                            <p className="text-xs font-semibold text-foreground">Checking Retraction Watch</p>
+                            <p className="text-[10px] text-muted-foreground">Cross-referencing against 67,792 records…</p>
+                          </div>
+                        </div>
+                      )}
+                      
+                      <RetractionAlert retractionData={researcherData.retractionData} />
+                      <EvidenceList evidence={researcherData.evidence} />
                     </div>
 
-                    <div className="space-y-6 p-6 rounded-2xl border border-border/60 bg-card/80 backdrop-blur-sm shadow-2xl animate-slide-up-fade">
-                      <ScoreCard
-                        score={researcherData.scoreCategory}
-                        researcherName={researcherData.name}
-                        overallScore={researcherData.overallScore}
-                      />
-
-                      <MetricsGrid
-                        totalPublications={researcherData.totalPublications}
-                        totalCitations={researcherData.totalCitations}
-                        hIndex={researcherData.hIndex}
-                        retractions={researcherData.retractions}
-                      />
-
-                      <RetractionAlert retractionData={researcherData.retractionData} />
-
-                      {researcherData.retractionData.timeline && researcherData.retractionData.timeline.length > 0 && (
-                        <RetractionTimeline timeline={researcherData.retractionData.timeline} />
-                      )}
-
-                      <div className="grid gap-6 md:grid-cols-2">
-                        <PublicationTimeline data={researcherData.publicationTimeline} />
-                        <ScoreBreakdown criteria={researcherData.criteria} />
+                    {/* RIGHT COLUMN: Output & Quality Analytics (7/12 width) */}
+                    <div className="col-span-12 lg:col-span-7 space-y-3">
+                      {/* Nested Grid 1: Publication Timeline & Score Breakdown */}
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                        <div className="flex flex-col">
+                          <PublicationTimeline data={researcherData.publicationTimeline} />
+                        </div>
+                        <div className="flex flex-col">
+                          <ScoreBreakdown criteria={researcherData.criteria} />
+                        </div>
                       </div>
 
-                      {researcherData.researchFields && researcherData.researchFields.length > 0 && (
-                        <ResearchFieldsChart fields={researcherData.researchFields} />
-                      )}
+                      {/* Nested Grid 2: Research Fields & Journal Quality */}
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                        {researcherData.researchFields && researcherData.researchFields.length > 0 && (
+                          <div className="flex flex-col">
+                            <ResearchFieldsChart fields={researcherData.researchFields} />
+                          </div>
+                        )}
+                        {researcherData.journalQuality && researcherData.journalQuality.length > 0 && (
+                          <div className="flex flex-col">
+                            <JournalQualityAnalysis journals={researcherData.journalQuality} />
+                          </div>
+                        )}
+                      </div>
 
-                      {researcherData.collaborationNetwork && researcherData.collaborationNetwork.nodes.length > 0 && (
-                        <CollaborationNetwork network={researcherData.collaborationNetwork} />
-                      )}
-
-                      {researcherData.journalQuality && researcherData.journalQuality.length > 0 && (
-                        <JournalQualityAnalysis journals={researcherData.journalQuality} />
-                      )}
-
+                      {/* Citation Distribution & Highest Cited paper details */}
                       <CitationAnalysis
                         distribution={researcherData.citationDistribution}
                         highestCited={researcherData.highestCitedPaper}
                         highestCitedTrend={researcherData.highestCitedTrend}
                       />
 
-                      <EvidenceList evidence={researcherData.evidence} />
+                      {/* Collaboration Network or Retraction Timeline */}
+                      {researcherData.retractionData.timeline && researcherData.retractionData.timeline.length > 0 ? (
+                        <RetractionTimeline timeline={researcherData.retractionData.timeline} />
+                      ) : researcherData.collaborationNetwork && researcherData.collaborationNetwork.nodes.length > 0 ? (
+                        <CollaborationNetwork network={researcherData.collaborationNetwork} />
+                      ) : null}
                     </div>
-                  </>
-                ) : !isLoading && retractionMatches.length === 0 && candidates.length === 0 && !researcherData ? (
-                  <div className="text-muted-foreground text-sm">No retractions found for this researcher.</div>
-                ) : null}
-              </div>
+                  </div>
 
-              {showProgressPanel && (
-                <div className="self-start w-full animate-slide-left-fade">
-                  <AnalysisProgressGraph
-                    status={progressStatus}
-                    researcherName={researcherData?.name || pendingResearcherName || manualAuthorName || lastInputValue}
-                    summary={progressSummary}
-                  />
                 </div>
-              )}
+              ) : !isLoading && retractionMatches.length === 0 && candidates.length === 0 && !researcherData ? (
+                <div className="text-muted-foreground text-sm">No retractions found for this researcher.</div>
+              ) : null}
             </div>
           </div>
         )}
