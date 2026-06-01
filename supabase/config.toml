@@ -1,7 +1,0 @@
-project_id = "jovbwszjoomiajcaylgl"
-
-[functions.analyze-researcher]
-verify_jwt = false
-
-[functions.sync-retraction-database]
-verify_jwt = false
