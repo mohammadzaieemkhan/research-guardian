@@ -1,0 +1,292 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 460" width="100%" height="460" fill="none">
+  <defs>
+    <!-- Background Gradient -->
+    <linearGradient id="archBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0b1120"/>
+      <stop offset="50%" stop-color="#0f172a"/>
+      <stop offset="100%" stop-color="#090d16"/>
+    </linearGradient>
+
+    <!-- Card Gradients -->
+    <linearGradient id="tierClient" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1e293b"/>
+      <stop offset="100%" stop-color="#0f172a"/>
+    </linearGradient>
+
+    <linearGradient id="tierApi" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1e1e38"/>
+      <stop offset="100%" stop-color="#0f1224"/>
+    </linearGradient>
+
+    <linearGradient id="tierAlgo" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#19282f"/>
+      <stop offset="100%" stop-color="#0d1b1e"/>
+    </linearGradient>
+
+    <linearGradient id="tierDb" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1e2538"/>
+      <stop offset="100%" stop-color="#0f1624"/>
+    </linearGradient>
+
+    <!-- Glows and Filters -->
+    <filter id="neonBlue" x="-20%" y="-20%" width="140%" height="140%">
+      <feGaussianBlur stdDeviation="4" result="blur"/>
+      <feComposite in="SourceGraphic" in2="blur" operator="over"/>
+    </filter>
+
+    <filter id="neonGreen" x="-20%" y="-20%" width="140%" height="140%">
+      <feGaussianBlur stdDeviation="4" result="blur"/>
+      <feComposite in="SourceGraphic" in2="blur" operator="over"/>
+    </filter>
+
+    <filter id="neonPurple" x="-20%" y="-20%" width="140%" height="140%">
+      <feGaussianBlur stdDeviation="4" result="blur"/>
+      <feComposite in="SourceGraphic" in2="blur" operator="over"/>
+    </filter>
+
+    <!-- Keyframe Animations -->
+    <style>
+      @keyframes flowPacketH {
+        0% { stroke-dashoffset: 120; }
+        100% { stroke-dashoffset: 0; }
+      }
+      @keyframes flowPacketV {
+        0% { stroke-dashoffset: 120; }
+        100% { stroke-dashoffset: 0; }
+      }
+      @keyframes pulseDot {
+        0%, 100% { opacity: 0.2; r: 3; }
+        50% { opacity: 1; r: 5; }
+      }
+      @keyframes cardBorderGlow {
+        0%, 100% { stroke-opacity: 0.3; }
+        50% { stroke-opacity: 0.9; }
+      }
+      @keyframes scannerHorizontal {
+        0% { transform: translateX(0px); opacity: 0; }
+        25% { opacity: 0.6; }
+        75% { opacity: 0.6; }
+        100% { transform: translateX(960px); opacity: 0; }
+      }
+
+      .pulse-blue {
+        stroke-dasharray: 8, 8;
+        animation: flowPacketH 3.5s infinite linear;
+      }
+      .pulse-green {
+        stroke-dasharray: 8, 8;
+        animation: flowPacketV 3.5s infinite linear;
+      }
+      .pulse-purple {
+        stroke-dasharray: 8, 8;
+        animation: flowPacketH 4s infinite linear;
+      }
+      .blinking-dot {
+        animation: pulseDot 2s infinite ease-in-out;
+      }
+      .border-pulse-1 {
+        animation: cardBorderGlow 4s infinite ease-in-out;
+      }
+      .border-pulse-2 {
+        animation: cardBorderGlow 4s infinite ease-in-out 1.5s;
+      }
+      .border-pulse-3 {
+        animation: cardBorderGlow 4s infinite ease-in-out 2.5s;
+      }
+      .sweep-line {
+        animation: scannerHorizontal 6s infinite ease-in-out;
+      }
+    </style>
+  </defs>
+
+  <!-- Frame Background -->
+  <rect width="998" height="458" x="1" y="1" rx="16" fill="url(#archBg)" stroke="#1e293b" stroke-width="2"/>
+
+  <!-- Blueprint Grid Pattern -->
+  <g opacity="0.08" stroke="#38bdf8" stroke-width="0.8">
+    <path d="M0 46 H1000 M0 92 H1000 M0 138 H1000 M0 184 H1000 M0 230 H1000 M0 276 H1000 M0 322 H1000 M0 368 H1000 M0 414 H1000" />
+    <path d="M50 0 V460 M100 0 V460 M150 0 V460 M200 0 V460 M250 0 V460 M300 0 V460 M350 0 V460 M400 0 V460 M450 0 V460 M500 0 V460 M550 0 V460 M600 0 V460 M650 0 V460 M700 0 V460 M750 0 V460 M800 0 V460 M850 0 V460 M900 0 V460 M950 0 V460" />
+  </g>
+
+  <!-- Title Bar -->
+  <g transform="translate(36, 32)">
+    <circle cx="8" cy="8" r="4.5" fill="#10b981" class="blinking-dot"/>
+    <text x="22" y="12" fill="#38bdf8" font-family="'Fira Code', monospace, sans-serif" font-size="12" font-weight="700" letter-spacing="1.5">
+      SYSTEM ARCHITECTURE // AIR-GAPPED VERIFICATION TOPOLOGY
+    </text>
+    <text x="750" y="12" fill="#64748b" font-family="'Fira Code', monospace, sans-serif" font-size="11">
+      PROTOCOL: SECURE LOCAL-FIRST
+    </text>
+  </g>
+
+  <!-- ================= TIER 1: FRONTEND PRESENTATION ================= -->
+  <g transform="translate(36, 68)">
+    <rect width="210" height="346" rx="12" fill="url(#tierClient)" stroke="#3b82f6" stroke-width="1.6" class="border-pulse-1"/>
+    <!-- Header -->
+    <rect width="210" height="38" rx="12" fill="#1e3a5f" opacity="0.6"/>
+    <text x="18" y="24" fill="#60a5fa" font-family="-apple-system, BlinkMacSystemFont, sans-serif" font-size="12" font-weight="700" letter-spacing="0.5">PRESENTATION TIER</text>
+    <text x="156" y="24" fill="#93c5fd" font-family="'Fira Code', monospace" font-size="10">React 18</text>
+
+    <!-- Sub-boxes -->
+    <g transform="translate(14, 52)">
+      <!-- Box 1 -->
+      <rect width="182" height="54" rx="8" fill="#0f172a" stroke="#334155" stroke-width="1"/>
+      <text x="12" y="22" fill="#ffffff" font-family="-apple-system, BlinkMacSystemFont, sans-serif" font-size="12" font-weight="600">Power BI Dashboard</text>
+      <text x="12" y="40" fill="#94a3b8" font-family="-apple-system, BlinkMacSystemFont, sans-serif" font-size="10">Recharts &amp; Metrics Matrix</text>
+      <circle cx="166" cy="27" r="4" fill="#3b82f6"/>
+    </g>
+
+    <g transform="translate(14, 116)">
+      <!-- Box 2 -->
+      <rect width="182" height="54" rx="8" fill="#0f172a" stroke="#334155" stroke-width="1"/>
+      <text x="12" y="22" fill="#ffffff" font-family="-apple-system, BlinkMacSystemFont, sans-serif" font-size="12" font-weight="600">Evidence Board</text>
+      <text x="12" y="40" fill="#94a3b8" font-family="-apple-system, BlinkMacSystemFont, sans-serif" font-size="10">Live Multi-Stage Pipeline</text>
+      <circle cx="166" cy="27" r="4" fill="#38bdf8"/>
+    </g>
+
+    <g transform="translate(14, 180)">
+      <!-- Box 3 -->
+      <rect width="182" height="54" rx="8" fill="#0f172a" stroke="#334155" stroke-width="1"/>
+      <text x="12" y="22" fill="#ffffff" font-family="-apple-system, BlinkMacSystemFont, sans-serif" font-size="12" font-weight="600">Disambiguation Modal</text>
+      <text x="12" y="40" fill="#94a3b8" font-family="-apple-system, BlinkMacSystemFont, sans-serif" font-size="10">Phonetic Candidate Selector</text>
+      <circle cx="166" cy="27" r="4" fill="#6366f1"/>
+    </g>
+
+    <g transform="translate(14, 244)">
+      <!-- Box 4 -->
+      <rect width="182" height="54" rx="8" fill="#0f172a" stroke="#334155" stroke-width="1"/>
+      <text x="12" y="22" fill="#ffffff" font-family="-apple-system, BlinkMacSystemFont, sans-serif" font-size="12" font-weight="600">PDF Dossier Export</text>
+      <text x="12" y="40" fill="#94a3b8" font-family="-apple-system, BlinkMacSystemFont, sans-serif" font-size="10">jsPDF Vector Exporter</text>
+      <circle cx="166" cy="27" r="4" fill="#10b981"/>
+    </g>
+
+    <!-- Bottom Pill -->
+    <rect width="182" height="24" x="14" y="308" rx="6" fill="#1e293b" opacity="0.8"/>
+    <text x="24" y="324" fill="#64748b" font-family="'Fira Code', monospace" font-size="9.5">Vite 5 / Tailwind CSS</text>
+  </g>
+
+  <!-- Connector Line 1: Frontend -> Gateway -->
+  <g>
+    <path d="M246 190 H286" stroke="#3b82f6" stroke-width="2.5" class="pulse-blue"/>
+    <path d="M246 290 H286" stroke="#6366f1" stroke-width="2.5" class="pulse-blue"/>
+    <polygon points="286,190 280,186 280,194" fill="#3b82f6"/>
+    <polygon points="286,290 280,286 280,294" fill="#6366f1"/>
+  </g>
+
+  <!-- ================= TIER 2: API & PROTOCOL GATEWAY ================= -->
+  <g transform="translate(286, 68)">
+    <rect width="200" height="346" rx="12" fill="url(#tierApi)" stroke="#6366f1" stroke-width="1.6" class="border-pulse-2"/>
+    <rect width="200" height="38" rx="12" fill="#2d2757" opacity="0.6"/>
+    <text x="18" y="24" fill="#a5b4fc" font-family="-apple-system, BlinkMacSystemFont, sans-serif" font-size="12" font-weight="700" letter-spacing="0.5">GATEWAY &amp; BRIDGE</text>
+    <text x="134" y="24" fill="#c7d2fe" font-family="'Fira Code', monospace" font-size="10">Express 4</text>
+
+    <g transform="translate(14, 52)">
+      <rect width="172" height="66" rx="8" fill="#0f172a" stroke="#334155" stroke-width="1"/>
+      <text x="12" y="24" fill="#ffffff" font-family="-apple-system, BlinkMacSystemFont, sans-serif" font-size="12" font-weight="600">/api/analyze-researcher</text>
+      <text x="12" y="42" fill="#94a3b8" font-family="-apple-system, BlinkMacSystemFont, sans-serif" font-size="9.5">SerpAPI Extraction &amp;</text>
+      <text x="12" y="56" fill="#94a3b8" font-family="-apple-system, BlinkMacSystemFont, sans-serif" font-size="9.5">Integrity Synthesis</text>
+    </g>
+
+    <g transform="translate(14, 130)">
+      <rect width="172" height="66" rx="8" fill="#0f172a" stroke="#334155" stroke-width="1"/>
+      <text x="12" y="24" fill="#ffffff" font-family="-apple-system, BlinkMacSystemFont, sans-serif" font-size="12" font-weight="600">Transparent SQL Bridge</text>
+      <text x="12" y="42" fill="#94a3b8" font-family="-apple-system, BlinkMacSystemFont, sans-serif" font-size="9.5">Translates Supabase queries</text>
+      <text x="12" y="56" fill="#94a3b8" font-family="-apple-system, BlinkMacSystemFont, sans-serif" font-size="9.5">directly to local Postgres</text>
+    </g>
+
+    <g transform="translate(14, 208)">
+      <rect width="172" height="66" rx="8" fill="#0f172a" stroke="#334155" stroke-width="1"/>
+      <text x="12" y="24" fill="#ffffff" font-family="-apple-system, BlinkMacSystemFont, sans-serif" font-size="12" font-weight="600">Batch CSV Streamer</text>
+      <text x="12" y="42" fill="#94a3b8" font-family="-apple-system, BlinkMacSystemFont, sans-serif" font-size="9.5">PapaParse Ingestion</text>
+      <text x="12" y="56" fill="#94a3b8" font-family="-apple-system, BlinkMacSystemFont, sans-serif" font-size="9.5">250-row batch commits</text>
+    </g>
+
+    <rect width="172" height="24" x="14" y="308" rx="6" fill="#1e293b" opacity="0.8"/>
+    <text x="24" y="324" fill="#64748b" font-family="'Fira Code', monospace" font-size="9.5">TypeScript / tsx Node</text>
+  </g>
+
+  <!-- Connector Line 2: Gateway -> Algo Engine -->
+  <g>
+    <path d="M486 170 H526" stroke="#8b5cf6" stroke-width="2.5" class="pulse-purple"/>
+    <polygon points="526,170 520,166 520,174" fill="#8b5cf6"/>
+  </g>
+
+  <!-- ================= TIER 3: ALGORITHMIC INTELLIGENCE ================= -->
+  <g transform="translate(526, 68)">
+    <rect width="210" height="346" rx="12" fill="url(#tierAlgo)" stroke="#10b981" stroke-width="1.6" class="border-pulse-3"/>
+    <rect width="210" height="38" rx="12" fill="#133829" opacity="0.6"/>
+    <text x="18" y="24" fill="#6ee7b7" font-family="-apple-system, BlinkMacSystemFont, sans-serif" font-size="12" font-weight="700" letter-spacing="0.5">ALGORITHMIC ENGINE</text>
+    <text x="160" y="24" fill="#a7f3d0" font-family="'Fira Code', monospace" font-size="10">Core</text>
+
+    <g transform="translate(14, 52)">
+      <rect width="182" height="54" rx="8" fill="#0b1719" stroke="#164e63" stroke-width="1"/>
+      <text x="12" y="22" fill="#38bdf8" font-family="-apple-system, BlinkMacSystemFont, sans-serif" font-size="12" font-weight="600">Phonetic Soundex</text>
+      <text x="12" y="40" fill="#94a3b8" font-family="-apple-system, BlinkMacSystemFont, sans-serif" font-size="10">Consonant phonetic codes</text>
+    </g>
+
+    <g transform="translate(14, 116)">
+      <rect width="182" height="54" rx="8" fill="#0b1719" stroke="#164e63" stroke-width="1"/>
+      <text x="12" y="22" fill="#34d399" font-family="-apple-system, BlinkMacSystemFont, sans-serif" font-size="12" font-weight="600">Jaro-Winkler Distance</text>
+      <text x="12" y="40" fill="#94a3b8" font-family="-apple-system, BlinkMacSystemFont, sans-serif" font-size="10">Prefix matching &amp; transpositions</text>
+    </g>
+
+    <g transform="translate(14, 180)">
+      <rect width="182" height="54" rx="8" fill="#0b1719" stroke="#164e63" stroke-width="1"/>
+      <text x="12" y="22" fill="#a78bfa" font-family="-apple-system, BlinkMacSystemFont, sans-serif" font-size="12" font-weight="600">Author Position Matrix</text>
+      <text x="12" y="40" fill="#94a3b8" font-family="-apple-system, BlinkMacSystemFont, sans-serif" font-size="10">1st/Last Author: -25 | Mid: -10</text>
+    </g>
+
+    <g transform="translate(14, 244)">
+      <rect width="182" height="54" rx="8" fill="#0b1719" stroke="#164e63" stroke-width="1"/>
+      <text x="12" y="22" fill="#fbbf24" font-family="-apple-system, BlinkMacSystemFont, sans-serif" font-size="12" font-weight="600">Severity Multipliers</text>
+      <text x="12" y="40" fill="#94a3b8" font-family="-apple-system, BlinkMacSystemFont, sans-serif" font-size="10">Falsification 1.5x | Plag 1.3x</text>
+    </g>
+
+    <rect width="182" height="24" x="14" y="308" rx="6" fill="#132a24" opacity="0.8"/>
+    <text x="24" y="324" fill="#6ee7b7" font-family="'Fira Code', monospace" font-size="9.5">Levenshtein Edit Dist.</text>
+  </g>
+
+  <!-- Connector Line 3: Algo Engine <-> Postgres -->
+  <g>
+    <path d="M736 210 H776" stroke="#10b981" stroke-width="2.5" class="pulse-green"/>
+    <polygon points="776,210 770,206 770,214" fill="#10b981"/>
+  </g>
+
+  <!-- ================= TIER 4: LOCAL POSTGRESQL & AIR-GAP ================= -->
+  <g transform="translate(776, 68)">
+    <rect width="188" height="346" rx="12" fill="url(#tierDb)" stroke="#0ea5e9" stroke-width="1.6" class="border-pulse-1"/>
+    <rect width="188" height="38" rx="12" fill="#143147" opacity="0.6"/>
+    <text x="18" y="24" fill="#7dd3fc" font-family="-apple-system, BlinkMacSystemFont, sans-serif" font-size="12" font-weight="700" letter-spacing="0.5">LOCAL POSTGRES</text>
+    <text x="136" y="24" fill="#bae6fd" font-family="'Fira Code', monospace" font-size="10">v16</text>
+
+    <!-- Sub-boxes -->
+    <g transform="translate(14, 52)">
+      <rect width="160" height="74" rx="8" fill="#091824" stroke="#0369a1" stroke-width="1"/>
+      <text x="12" y="22" fill="#38bdf8" font-family="-apple-system, BlinkMacSystemFont, sans-serif" font-size="12" font-weight="700">retractions table</text>
+      <text x="12" y="40" fill="#7dd3fc" font-family="'Fira Code', monospace" font-size="11">67,792+ records</text>
+      <text x="12" y="60" fill="#94a3b8" font-family="-apple-system, BlinkMacSystemFont, sans-serif" font-size="9.5">DOI, PubMed, Reasons</text>
+    </g>
+
+    <g transform="translate(14, 138)">
+      <rect width="160" height="74" rx="8" fill="#091824" stroke="#0369a1" stroke-width="1"/>
+      <text x="12" y="22" fill="#ffffff" font-family="-apple-system, BlinkMacSystemFont, sans-serif" font-size="12" font-weight="600">B-Tree Indexes</text>
+      <text x="12" y="40" fill="#38bdf8" font-family="'Fira Code', monospace" font-size="9">idx_retractions_author</text>
+      <text x="12" y="55" fill="#38bdf8" font-family="'Fira Code', monospace" font-size="9">idx_retractions_doi</text>
+      <text x="12" y="70" fill="#38bdf8" font-family="'Fira Code', monospace" font-size="9">idx_retractions_pubmed</text>
+    </g>
+
+    <g transform="translate(14, 224)">
+      <rect width="160" height="66" rx="8" fill="#091824" stroke="#059669" stroke-width="1"/>
+      <circle cx="20" cy="20" r="4" fill="#10b981" class="blinking-dot"/>
+      <text x="32" y="24" fill="#6ee7b7" font-family="-apple-system, BlinkMacSystemFont, sans-serif" font-size="11" font-weight="700">Air-Gapped Privacy</text>
+      <text x="12" y="42" fill="#94a3b8" font-family="-apple-system, BlinkMacSystemFont, sans-serif" font-size="9.5">Localhost bound only</text>
+      <text x="12" y="56" fill="#94a3b8" font-family="-apple-system, BlinkMacSystemFont, sans-serif" font-size="9.5">Zero external telemetry</text>
+    </g>
+
+    <rect width="160" height="24" x="14" y="308" rx="6" fill="#0c2333" opacity="0.8"/>
+    <text x="24" y="324" fill="#38bdf8" font-family="'Fira Code', monospace" font-size="9.5">pgAdmin 4 Audited</text>
+  </g>
+
+  <!-- Horizontal Scan beam effect -->
+  <line x1="0" y1="230" x2="40" y2="230" stroke="#38bdf8" stroke-width="2" class="sweep-line"/>
+</svg>

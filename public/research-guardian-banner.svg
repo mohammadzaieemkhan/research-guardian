@@ -1,0 +1,211 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 280" width="100%" height="280" fill="none">
+  <defs>
+    <!-- Background Gradients -->
+    <linearGradient id="bgGradient" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0a0f1d"/>
+      <stop offset="50%" stop-color="#0f172a"/>
+      <stop offset="100%" stop-color="#070b14"/>
+    </linearGradient>
+
+    <linearGradient id="primaryGlow" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#3b82f6"/>
+      <stop offset="50%" stop-color="#6366f1"/>
+      <stop offset="100%" stop-color="#8b5cf6"/>
+    </linearGradient>
+
+    <linearGradient id="cyanGlow" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#06b6d4"/>
+      <stop offset="100%" stop-color="#3b82f6"/>
+    </linearGradient>
+
+    <linearGradient id="emeraldGlow" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#10b981"/>
+      <stop offset="100%" stop-color="#059669"/>
+    </linearGradient>
+
+    <!-- Filter Effects for Glow -->
+    <filter id="glow" x="-20%" y="-20%" width="140%" height="140%">
+      <feGaussianBlur stdDeviation="6" result="blur" />
+      <feComposite in="SourceGraphic" in2="blur" operator="over"/>
+    </filter>
+
+    <filter id="softGlow" x="-20%" y="-20%" width="140%" height="140%">
+      <feGaussianBlur stdDeviation="3" result="blur" />
+      <feComposite in="SourceGraphic" in2="blur" operator="over"/>
+    </filter>
+
+    <!-- Embedded CSS Keyframe Animations -->
+    <style>
+      @keyframes pulseGlow {
+        0%, 100% { opacity: 0.35; transform: scale(1); }
+        50% { opacity: 0.75; transform: scale(1.04); }
+      }
+      @keyframes scanline {
+        0% { transform: translateY(-40px); opacity: 0; }
+        20% { opacity: 0.8; }
+        80% { opacity: 0.8; }
+        100% { transform: translateY(320px); opacity: 0; }
+      }
+      @keyframes radarSweep {
+        0% { transform: rotate(0deg); }
+        100% { transform: rotate(360deg); }
+      }
+      @keyframes floatSlow {
+        0%, 100% { transform: translateY(0px); }
+        50% { transform: translateY(-6px); }
+      }
+      @keyframes dataStream {
+        0% { stroke-dashoffset: 200; }
+        100% { stroke-dashoffset: 0; }
+      }
+      @keyframes statusBlink {
+        0%, 100% { opacity: 1; filter: drop-shadow(0 0 6px #10b981); }
+        50% { opacity: 0.3; filter: drop-shadow(0 0 1px #10b981); }
+      }
+      @keyframes ringExpand {
+        0% { r: 18px; opacity: 0.8; }
+        100% { r: 52px; opacity: 0; }
+      }
+
+      .pulse-circle {
+        transform-origin: 120px 140px;
+        animation: pulseGlow 4s infinite ease-in-out;
+      }
+      .radar-line {
+        transform-origin: 120px 140px;
+        animation: radarSweep 7s infinite linear;
+      }
+      .scan-beam {
+        animation: scanline 5s infinite cubic-bezier(0.4, 0, 0.2, 1);
+      }
+      .floating-card {
+        animation: floatSlow 5s infinite ease-in-out;
+      }
+      .stream-path {
+        stroke-dasharray: 12, 6;
+        animation: dataStream 6s infinite linear;
+      }
+      .live-dot {
+        animation: statusBlink 2.5s infinite ease-in-out;
+      }
+      .wave-ring-1 {
+        transform-origin: 120px 140px;
+        animation: ringExpand 3.2s infinite ease-out;
+      }
+      .wave-ring-2 {
+        transform-origin: 120px 140px;
+        animation: ringExpand 3.2s infinite ease-out 1.6s;
+      }
+    </style>
+  </defs>
+
+  <!-- Card Background with Rounded Border -->
+  <rect width="958" height="278" x="1" y="1" rx="16" fill="url(#bgGradient)" stroke="#1e293b" stroke-width="2"/>
+  
+  <!-- Subtle Grid Pattern -->
+  <g opacity="0.12" stroke="#3b82f6" stroke-width="0.75">
+    <path d="M0 40 H960 M0 80 H960 M0 120 H960 M0 160 H960 M0 200 H960 M0 240 H960" />
+    <path d="M80 0 V280 M160 0 V280 M240 0 V280 M320 0 V280 M400 0 V280 M480 0 V280 M560 0 V280 M640 0 V280 M720 0 V280 M800 0 V280 M880 0 V280" />
+  </g>
+
+  <!-- Top Ambient Glow -->
+  <ellipse cx="480" cy="0" rx="380" ry="90" fill="#3b82f6" opacity="0.16" filter="url(#glow)"/>
+  <ellipse cx="120" cy="140" rx="120" ry="120" fill="#6366f1" opacity="0.12" filter="url(#glow)"/>
+
+  <!-- Left: Animated Radar & Security Shield Hub -->
+  <g id="radar-hub">
+    <!-- Expanding Signal Rings -->
+    <circle cx="120" cy="140" fill="none" stroke="#3b82f6" stroke-width="1.5" class="wave-ring-1" />
+    <circle cx="120" cy="140" fill="none" stroke="#06b6d4" stroke-width="1.5" class="wave-ring-2" />
+
+    <!-- Static Concentric Radar Rings -->
+    <circle cx="120" cy="140" r="70" fill="none" stroke="#334155" stroke-width="1.2" stroke-dasharray="4, 4" opacity="0.6"/>
+    <circle cx="120" cy="140" r="50" fill="none" stroke="#3b82f6" stroke-width="1.2" opacity="0.4"/>
+    <circle cx="120" cy="140" r="30" fill="none" stroke="#6366f1" stroke-width="1.5" opacity="0.7"/>
+
+    <!-- Sweeping Radar Sector Line -->
+    <line x1="120" y1="140" x2="120" y2="70" stroke="url(#cyanGlow)" stroke-width="2" class="radar-line" stroke-linecap="round"/>
+
+    <!-- Central Security Shield Emblem -->
+    <circle cx="120" cy="140" r="22" fill="#0f172a" stroke="url(#primaryGlow)" stroke-width="2.2" filter="url(#softGlow)"/>
+    <path d="M120 128 L129 133 V142 C129 148 120 152 120 152 C120 152 111 148 111 142 V133 Z" fill="none" stroke="#60a5fa" stroke-width="2" stroke-linejoin="round"/>
+    <path d="M116 140 L119 143 L125 137" fill="none" stroke="#10b981" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+
+  <!-- Dynamic Connecting Data Paths -->
+  <path d="M190 140 H240 C255 140 260 115 280 115 H320" fill="none" stroke="#3b82f6" stroke-width="1.8" class="stream-path" opacity="0.7"/>
+  <path d="M190 140 H240 C255 140 260 165 280 165 H320" fill="none" stroke="#6366f1" stroke-width="1.8" class="stream-path" opacity="0.7"/>
+
+  <!-- Center Text / Typography -->
+  <g transform="translate(230, 48)">
+    <!-- Security Protocol Tag -->
+    <g transform="translate(0, 0)">
+      <rect width="215" height="24" rx="12" fill="#1e293b" stroke="#334155" stroke-width="1"/>
+      <circle cx="12" cy="12" r="4.5" fill="#10b981" class="live-dot"/>
+      <text x="24" y="16" fill="#94a3b8" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="11" font-weight="600" letter-spacing="0.5">LOCAL ZERO-LEAKAGE ENGINE</text>
+    </g>
+
+    <!-- Main Title -->
+    <text x="0" y="62" fill="#ffffff" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="34" font-weight="800" letter-spacing="-0.5">
+      RESEARCH <tspan fill="url(#primaryGlow)">GUARDIAN</tspan>
+    </text>
+
+    <!-- Subtitle / Tagline -->
+    <text x="0" y="94" fill="#94a3b8" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="14.5" font-weight="400">
+      Autonomous Academic Integrity &amp; Retraction Watch Verification Pipeline
+    </text>
+
+    <!-- Feature Pill Badges -->
+    <g transform="translate(0, 118)">
+      <!-- Pill 1: Soundex & Jaro-Winkler -->
+      <g>
+        <rect width="186" height="28" rx="6" fill="#131d33" stroke="#2563eb" stroke-width="1" stroke-opacity="0.6"/>
+        <text x="12" y="18" fill="#93c5fd" font-family="'Fira Code', monospace, sans-serif" font-size="11" font-weight="600">⚡ Soundex + Jaro-Winkler</text>
+      </g>
+      <!-- Pill 2: PostgreSQL 67k+ -->
+      <g transform="translate(196, 0)">
+        <rect width="182" height="28" rx="6" fill="#131d33" stroke="#6366f1" stroke-width="1" stroke-opacity="0.6"/>
+        <text x="12" y="18" fill="#c7d2fe" font-family="'Fira Code', monospace, sans-serif" font-size="11" font-weight="600">🐘 PostgreSQL 67,000+ DB</text>
+      </g>
+      <!-- Pill 3: Air-Gapped -->
+      <g transform="translate(388, 0)">
+        <rect width="148" height="28" rx="6" fill="#131d33" stroke="#10b981" stroke-width="1" stroke-opacity="0.6"/>
+        <text x="12" y="18" fill="#6ee7b7" font-family="'Fira Code', monospace, sans-serif" font-size="11" font-weight="600">🛡️ 100% Air-Gapped</text>
+      </g>
+    </g>
+  </g>
+
+  <!-- Right Floating Metric Cards (Simulating Real-Time Dashboard UI) -->
+  <g transform="translate(790, 36)" class="floating-card">
+    <!-- Metric 1: Integrity Score Card -->
+    <g transform="translate(0, 0)">
+      <rect width="145" height="66" rx="10" fill="#0f172a" stroke="#1e293b" stroke-width="1.4"/>
+      <rect width="4" height="66" rx="2" fill="#10b981"/>
+      <text x="16" y="22" fill="#64748b" font-family="-apple-system, BlinkMacSystemFont, sans-serif" font-size="10" font-weight="700">INTEGRITY SCORE</text>
+      <text x="16" y="52" fill="#10b981" font-family="-apple-system, BlinkMacSystemFont, sans-serif" font-size="28" font-weight="800">96<tspan font-size="15" fill="#64748b">/100</tspan></text>
+      <circle cx="124" cy="33" r="12" fill="#064e3b" opacity="0.6"/>
+      <path d="M120 33 L123 36 L129 30" fill="none" stroke="#10b981" stroke-width="2" stroke-linecap="round"/>
+    </g>
+
+    <!-- Metric 2: Verified Retraction Lookups -->
+    <g transform="translate(0, 78)">
+      <rect width="145" height="66" rx="10" fill="#0f172a" stroke="#1e293b" stroke-width="1.4"/>
+      <rect width="4" height="66" rx="2" fill="#3b82f6"/>
+      <text x="16" y="22" fill="#64748b" font-family="-apple-system, BlinkMacSystemFont, sans-serif" font-size="10" font-weight="700">INDEX LOOKUP</text>
+      <text x="16" y="52" fill="#60a5fa" font-family="-apple-system, BlinkMacSystemFont, sans-serif" font-size="24" font-weight="800">&lt; 1.2<tspan font-size="13" fill="#64748b">ms</tspan></text>
+      <circle cx="124" cy="111" r="12" fill="#1e3a8a" opacity="0.6"/>
+      <path d="M120 111 L128 111 M124 107 L128 111 L124 115" fill="none" stroke="#60a5fa" stroke-width="2" stroke-linecap="round"/>
+    </g>
+
+    <!-- Metric 3: Air-Gapped Privacy Status -->
+    <g transform="translate(0, 156)">
+      <rect width="145" height="42" rx="8" fill="#0f172a" stroke="#1e293b" stroke-width="1.4"/>
+      <circle cx="18" cy="21" r="4.5" fill="#10b981" class="live-dot"/>
+      <text x="30" y="25" fill="#e2e8f0" font-family="-apple-system, BlinkMacSystemFont, sans-serif" font-size="11" font-weight="600">PostgreSQL 16</text>
+      <text x="110" y="25" fill="#10b981" font-family="-apple-system, BlinkMacSystemFont, sans-serif" font-size="10" font-weight="700">ONLINE</text>
+    </g>
+  </g>
+
+  <!-- Interactive Scan Highlight -->
+  <line x1="2" y1="0" x2="958" y2="0" stroke="url(#primaryGlow)" stroke-width="1.5" class="scan-beam" opacity="0.5"/>
+</svg>
